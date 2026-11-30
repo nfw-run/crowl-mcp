@@ -1,0 +1,996 @@
+{
+  "ok": true,
+  "requestId": "c4f43710-c61c-4d64-9e5b-b87105b6ada4",
+  "slug": "www.nfw.run-19-11-2026-15-56-58",
+  "status": "succeeded",
+  "website": "https://www.nfw.run",
+  "scanType": "public",
+  "requestedAt": "2026-11-19T14:56:58.530Z",
+  "startedAt": "2026-11-19T14:56:58.562Z",
+  "finishedAt": "2026-11-19T14:58:50.140Z",
+  "queue": null,
+  "estimatedResultSeconds": null,
+  "estimatedResultAt": null,
+  "scannerVersion": "1.2.1",
+  "result": {
+    "ok": true,
+    "url": "https://www.nfw.run",
+    "error": null,
+    "pages": [
+      {
+        "url": "https://www.nfw.run",
+        "forms": [
+          {
+            "isAjax": null,
+            "method": "get",
+            "captcha": null,
+            "purpose": "contact",
+            "inIframe": false,
+            "provider": null,
+            "actionUrl": null,
+            "fieldCount": 6,
+            "hasConsent": true,
+            "httpsAction": true,
+            "mailtoAction": false,
+            "mobileVisible": false,
+            "desktopVisible": true,
+            "endpointStatus": null,
+            "unlabeledInputs": 1,
+            "wrongInputTypes": false,
+            "thirdPartyAction": null,
+            "missingAutocomplete": true
+          }
+        ],
+        "title": "Web agency a Verona: siti web, app e SEO | NFW Web Studio",
+        "errors": null,
+        "contacts": [
+          {
+            "kind": "linkedin",
+            "group": "social",
+            "sources": [
+              "link"
+            ],
+            "category": null,
+            "mobileVisible": false,
+            "desktopVisible": true,
+            "mobileAboveFold": false
+          },
+          {
+            "kind": "email",
+            "group": "contact",
+            "sources": [
+              "mailto",
+              "text"
+            ],
+            "category": "own_domain",
+            "mobileVisible": false,
+            "desktopVisible": true,
+            "mobileAboveFold": false
+          },
+          {
+            "kind": "linkedin",
+            "group": "social",
+            "sources": [
+              "link"
+            ],
+            "category": null,
+            "mobileVisible": false,
+            "desktopVisible": true,
+            "mobileAboveFold": false
+          },
+          {
+            "kind": "email",
+            "group": "contact",
+            "sources": [
+              "mailto",
+              "text"
+            ],
+            "category": "own_domain",
+            "mobileVisible": false,
+            "desktopVisible": true,
+            "mobileAboveFold": false
+          },
+          {
+            "kind": "linkedin",
+            "group": "social",
+            "sources": [
+              "link"
+            ],
+            "category": null,
+            "mobileVisible": false,
+            "desktopVisible": true,
+            "mobileAboveFold": false
+          },
+          {
+            "kind": "email",
+            "group": "contact",
+            "sources": [
+              "mailto",
+              "text"
+            ],
+            "category": "own_domain",
+            "mobileVisible": false,
+            "desktopVisible": true,
+            "mobileAboveFold": false
+          },
+          {
+            "kind": "email",
+            "group": "contact",
+            "sources": [
+              "mailto",
+              "text",
+              "jsonld"
+            ],
+            "category": "own_domain",
+            "mobileVisible": true,
+            "desktopVisible": true,
+            "mobileAboveFold": false
+          },
+          {
+            "kind": "google_business",
+            "group": "reviews",
+            "sources": [
+              "link"
+            ],
+            "category": null,
+            "mobileVisible": true,
+            "desktopVisible": true,
+            "mobileAboveFold": false
+          },
+          {
+            "kind": "phone",
+            "group": "contact",
+            "sources": [
+              "tel_link",
+              "text",
+              "jsonld"
+            ],
+            "category": "mobile",
+            "mobileVisible": true,
+            "desktopVisible": true,
+            "mobileAboveFold": false
+          },
+          {
+            "kind": "facebook",
+            "group": "social",
+            "sources": [
+              "link"
+            ],
+            "category": null,
+            "mobileVisible": true,
+            "desktopVisible": true,
+            "mobileAboveFold": false
+          },
+          {
+            "kind": "x",
+            "group": "social",
+            "sources": [
+              "link"
+            ],
+            "category": null,
+            "mobileVisible": true,
+            "desktopVisible": true,
+            "mobileAboveFold": false
+          },
+          {
+            "kind": "linkedin",
+            "group": "social",
+            "sources": [
+              "link"
+            ],
+            "category": null,
+            "mobileVisible": true,
+            "desktopVisible": true,
+            "mobileAboveFold": false
+          },
+          {
+            "kind": "tiktok",
+            "group": "social",
+            "sources": [
+              "link"
+            ],
+            "category": null,
+            "mobileVisible": true,
+            "desktopVisible": true,
+            "mobileAboveFold": false
+          },
+          {
+            "kind": "instagram",
+            "group": "social",
+            "sources": [
+              "link"
+            ],
+            "category": null,
+            "mobileVisible": true,
+            "desktopVisible": true,
+            "mobileAboveFold": false
+          },
+          {
+            "kind": "youtube",
+            "group": "social",
+            "sources": [
+              "link"
+            ],
+            "category": null,
+            "mobileVisible": true,
+            "desktopVisible": true,
+            "mobileAboveFold": false
+          },
+          {
+            "kind": "email",
+            "group": "contact",
+            "sources": [
+              "text"
+            ],
+            "category": "own_domain",
+            "mobileVisible": false,
+            "desktopVisible": true,
+            "mobileAboveFold": false
+          }
+        ],
+        "hasJsonLd": true,
+        "hasOgTags": true,
+        "inSitemap": true,
+        "isSoft404": false,
+        "httpStatus": 200,
+        "lighthouse": {
+          "cls": 0,
+          "runs": [
+            {
+              "ok": true,
+              "metrics": {
+                "cls": 0,
+                "fcpMs": 1383,
+                "lcpMs": 3333,
+                "tbtMs": 155,
+                "ttfbMs": 10,
+                "bpScore": 100,
+                "seoScore": 100,
+                "stealPct": 0,
+                "longTasks": [
+                  {
+                    "start_ms": 2626,
+                    "duration_ms": 174
+                  },
+                  {
+                    "start_ms": 1218,
+                    "duration_ms": 113
+                  },
+                  {
+                    "start_ms": 3633,
+                    "duration_ms": 89
+                  },
+                  {
+                    "start_ms": 1130,
+                    "duration_ms": 63
+                  },
+                  {
+                    "start_ms": 2842,
+                    "duration_ms": 61
+                  }
+                ],
+                "runtimeError": null,
+                "speedIndexMs": 2180,
+                "totalJsBytes": 369918,
+                "benchmarkIndex": 2612,
+                "performanceScore": 90,
+                "lighthouseVersion": "13.5.0",
+                "accessibilityScore": 100,
+                "cpuSlowdownMultiplier": 1.92
+              },
+              "starved": null
+            },
+            {
+              "ok": true,
+              "metrics": {
+                "cls": 0,
+                "fcpMs": 1371,
+                "lcpMs": 3321,
+                "tbtMs": 28,
+                "ttfbMs": 5,
+                "bpScore": 100,
+                "seoScore": 100,
+                "stealPct": 0,
+                "longTasks": [
+                  {
+                    "start_ms": 1171,
+                    "duration_ms": 88
+                  },
+                  {
+                    "start_ms": 1971,
+                    "duration_ms": 73
+                  },
+                  {
+                    "start_ms": 3471,
+                    "duration_ms": 60
+                  }
+                ],
+                "runtimeError": null,
+                "speedIndexMs": 1815,
+                "totalJsBytes": 369880,
+                "benchmarkIndex": 2820,
+                "performanceScore": 92,
+                "lighthouseVersion": "13.5.0",
+                "accessibilityScore": 100,
+                "cpuSlowdownMultiplier": 1.92
+              },
+              "starved": null
+            },
+            {
+              "ok": true,
+              "metrics": {
+                "cls": 0,
+                "fcpMs": 1372,
+                "lcpMs": 3322,
+                "tbtMs": 66,
+                "ttfbMs": 5,
+                "bpScore": 100,
+                "seoScore": 100,
+                "stealPct": 0,
+                "longTasks": [
+                  {
+                    "start_ms": 2572,
+                    "duration_ms": 95
+                  },
+                  {
+                    "start_ms": 1176,
+                    "duration_ms": 92
+                  },
+                  {
+                    "start_ms": 1287,
+                    "duration_ms": 73
+                  },
+                  {
+                    "start_ms": 1498,
+                    "duration_ms": 64
+                  },
+                  {
+                    "start_ms": 3622,
+                    "duration_ms": 63
+                  },
+                  {
+                    "start_ms": 1074,
+                    "duration_ms": 61
+                  }
+                ],
+                "runtimeError": null,
+                "speedIndexMs": 1907,
+                "totalJsBytes": 369906,
+                "benchmarkIndex": 2675,
+                "performanceScore": 92,
+                "lighthouseVersion": "13.5.0",
+                "accessibilityScore": 100,
+                "cpuSlowdownMultiplier": 1.92
+              },
+              "starved": null
+            }
+          ],
+          "fcpMs": 1371,
+          "lcpMs": 3321,
+          "tbtMs": 28,
+          "ttfbMs": 5,
+          "bpScore": 100,
+          "degraded": false,
+          "runCount": 3,
+          "seoScore": 100,
+          "stealPct": 0,
+          "longTasks": [
+            {
+              "start_ms": 1171,
+              "duration_ms": 88
+            },
+            {
+              "start_ms": 1971,
+              "duration_ms": 73
+            },
+            {
+              "start_ms": 3471,
+              "duration_ms": 60
+            }
+          ],
+          "totalRuns": 3,
+          "healthyRuns": 3,
+          "runtimeError": null,
+          "speedIndexMs": 1815,
+          "totalJsBytes": 369880,
+          "calibrationId": "ef8c1cc9-ae0d-412e-bea6-9c7fb3a97bdd",
+          "benchmarkIndex": 2820,
+          "performanceScore": 92,
+          "lighthouseVersion": "13.5.0",
+          "accessibilityScore": 100,
+          "cpuSlowdownMultiplier": 1.92
+        },
+        "mediaCount": 13,
+        "hasHeadings": true,
+        "hasCanonical": true,
+        "technologies": [
+          {
+            "name": "Next.js",
+            "categories": [
+              "JavaScript frameworks",
+              "Web frameworks",
+              "Web servers",
+              "Static site generator"
+            ]
+          },
+          {
+            "name": "React",
+            "categories": [
+              "JavaScript frameworks"
+            ]
+          }
+        ],
+        "depthFromHome": 0,
+        "metaRobotsIndex": true,
+        "securityHeaders": {
+          "xFrameOptions": false,
+          "referrerPolicy": false,
+          "permissionsPolicy": false,
+          "xContentTypeOptions": false,
+          "contentSecurityPolicy": false,
+          "strictTransportSecurity": true
+        },
+        "detectedLanguage": "it",
+        "renderingStrategy": "SSG",
+        "hasMetaDescription": true,
+        "keywordDensityIssueCount": 0
+      }
+    ],
+    "header": {
+      "ard": {
+        "url": "https://www.nfw.run/.well-known/ard.json",
+        "found": true,
+        "valid": true,
+        "errors": [],
+        "source": "html-link-ard",
+        "warnings": []
+      },
+      "notes": null,
+      "ipAddress": "216.150.1.129",
+      "hasLlmsTxt": true,
+      "cdnProvider": null,
+      "httpVersion": "http/2",
+      "hasRobotsTxt": true,
+      "httpsEnabled": true,
+      "hasSitemapXml": true,
+      "hasArdManifest": true,
+      "pingSuccessful": true,
+      "robotsAllowsAi": true,
+      "tlsCertificate": {
+        "issuer": "C=US, O=Let's Encrypt, CN=YR1",
+        "subject": "CN=www.nfw.run",
+        "valid_to": "Jan 19 14:59:29 2027 GMT",
+        "verify_ok": true,
+        "valid_from": "Oct 21 14:59:30 2026 GMT",
+        "subject_alt_names": "DNS:www.nfw.run",
+        "fingerprint_sha256": "36:9E:F4:75:59:2F:BA:6A:82:C8:4F:3C:84:AF:C4:86:53:EE:C4:30:89:E8:DF:33:B7:4A:A1:09:DE:D1:14:65"
+      },
+      "ipSharedWithSpam": false,
+      "wwwCanonicalHost": "www.nfw.run",
+      "httpToHttpsStatus": 308,
+      "ipReputationReport": {
+        "bl.spamcop.net": {
+          "listed": false
+        },
+        "zen.spamhaus.org": {
+          "listed": false
+        },
+        "b.barracudacentral.org": {
+          "listed": false
+        }
+      },
+      "wwwRedirectConsistent": true
+    },
+    "endedAt": "2026-11-19T14:58:50.095Z",
+    "scanType": "public",
+    "startedAt": "2026-11-19T14:56:58.625Z",
+    "completion": {
+      "emailMx": {
+        "checked": 1,
+        "withoutMx": 0
+      },
+      "contactPageUrl": "https://www.nfw.run/contatti",
+      "consentPlatform": null,
+      "totalUrlsCrawled": 1,
+      "analyticsProviders": null,
+      "contactPageChecked": false,
+      "crawlEfficiencyPct": 100,
+      "validIndexableCrawled": 1,
+      "googleSearchConsoleVerified": true
+    },
+    "totalPages": 1,
+    "aiScore": {
+      "legacyScore": {
+        "rulesVersion": "2.0.0",
+        "score": 100,
+        "checks": {
+          "serverRendered": 1,
+          "llmsTxt": 1,
+          "robotsAllowsAi": 1,
+          "structuredData": 1,
+          "sitemap": 1,
+          "title": 1,
+          "metaDescription": 1,
+          "canonical": 1,
+          "https": 1,
+          "lighthouseSeo": 1,
+          "ardManifest": 1
+        },
+        "notMeasured": []
+      },
+      "currentScore": {
+        "rulesVersion": "2.0.0",
+        "score": 100,
+        "checks": {
+          "serverRendered": 1,
+          "llmsTxt": 1,
+          "robotsAllowsAi": 1,
+          "structuredData": 1,
+          "sitemap": 1,
+          "title": 1,
+          "metaDescription": 1,
+          "canonical": 1,
+          "https": 1,
+          "lighthouseSeo": 1,
+          "ardManifest": 1
+        },
+        "notMeasured": []
+      }
+    },
+    "php2shellMightBeAffected": false
+  },
+  "error": null,
+  "pollAfterMs": 2000,
+  "history": [
+    {
+      "requestId": "c4f43710-c61c-4d64-9e5b-b87105b6ada4",
+      "slug": "www.nfw.run-19-11-2026-15-56-58",
+      "requestedAt": "2026-11-19T14:56:58.530Z",
+      "status": "succeeded",
+      "scannerVersion": "1.2.1"
+    },
+    {
+      "requestId": "d108e32f-7eda-4001-b0da-06ded3f54868",
+      "slug": "www.nfw.run-19-11-2026-14-09-14",
+      "requestedAt": "2026-11-19T13:09:14.969Z",
+      "status": "succeeded",
+      "scannerVersion": "1.2.1"
+    },
+    {
+      "requestId": "a057b699-c95a-4fc0-b8eb-5ecc05b82fe6",
+      "slug": "www.nfw.run-18-11-2026-06-29-36",
+      "requestedAt": "2026-11-18T05:29:36.768Z",
+      "status": "succeeded",
+      "scannerVersion": "1.2.1"
+    },
+    {
+      "requestId": "51b953aa-1632-4c0b-a6bb-e8bbfe5f1786",
+      "slug": "www.nfw.run-10-11-2026-16-56-21",
+      "requestedAt": "2026-11-10T15:56:21.206Z",
+      "status": "succeeded",
+      "scannerVersion": "1.2.1"
+    },
+    {
+      "requestId": "feeb2ff5-4266-4e68-9de3-160349dfd25b",
+      "slug": "www.nfw.run-10-11-2026-16-18-20",
+      "requestedAt": "2026-11-10T15:18:20.261Z",
+      "status": "succeeded",
+      "scannerVersion": "1.2.1"
+    },
+    {
+      "requestId": "71c97a15-6996-4576-a594-e69e56e37077",
+      "slug": "www.nfw.run-28-10-2026-14-35-30",
+      "requestedAt": "2026-10-28T13:35:30.827Z",
+      "status": "succeeded",
+      "scannerVersion": "1.2.1"
+    },
+    {
+      "requestId": "2d569805-b1c3-4eeb-89b8-4ecbf3960374",
+      "slug": "www.nfw.run-17-10-2026-18-12-00",
+      "requestedAt": "2026-10-17T16:12:00.975Z",
+      "status": "succeeded",
+      "scannerVersion": "1.2.0"
+    },
+    {
+      "requestId": "25416cf7-afd5-4c0c-9529-f0053e80ccc1",
+      "slug": "www.nfw.run-15-10-2026-18-25-22",
+      "requestedAt": "2026-10-15T16:25:22.180Z",
+      "status": "succeeded",
+      "scannerVersion": "1.2.0"
+    }
+  ],
+  "hidden": false,
+  "visibility": "public",
+  "toolReports": {
+    "source": "stored",
+    "checks": {
+      "blacklist": {
+        "status": "ready",
+        "report": {
+          "ip": "216.150.1.129",
+          "note": null,
+          "nsfw": {
+            "flagged": false
+          },
+          "lists": [
+            {
+              "list": "zen.spamhaus.org",
+              "note": null,
+              "error": null,
+              "listed": false
+            },
+            {
+              "list": "bl.spamcop.net",
+              "note": null,
+              "error": null,
+              "listed": false
+            },
+            {
+              "list": "b.barracudacentral.org",
+              "note": null,
+              "error": null,
+              "listed": false
+            }
+          ],
+          "ipSharedWithSpam": false
+        }
+      },
+      "llms-txt": {
+        "status": "ready",
+        "report": {
+          "found": true,
+          "title": "NFW Web Studio",
+          "errors": [],
+          "summary": "Your business online. In a week. An Italian studio (Verona) designing and building websites and mobile apps for businesses and professionals: we handle your company's entire online presence end to end (landing pages, websites, apps, web apps and SEO) at a fraction of what a traditional agency charges, without giving up quality.",
+          "sections": [
+            {
+              "name": "Main pages",
+              "links": 22,
+              "optional": false
+            },
+            {
+              "name": "Our services in Verona",
+              "links": 7,
+              "optional": false
+            },
+            {
+              "name": "Our services in the towns around Verona",
+              "links": 0,
+              "optional": false
+            },
+            {
+              "name": "Our mission",
+              "links": 0,
+              "optional": false
+            },
+            {
+              "name": "Services and pricing (VAT included, prices are \"starting from\")",
+              "links": 0,
+              "optional": false
+            },
+            {
+              "name": "Monthly maintenance plans",
+              "links": 0,
+              "optional": false
+            },
+            {
+              "name": "Portfolio",
+              "links": 0,
+              "optional": false
+            },
+            {
+              "name": "Case studies (problem, solution, result)",
+              "links": 0,
+              "optional": false
+            },
+            {
+              "name": "Blog",
+              "links": 0,
+              "optional": false
+            },
+            {
+              "name": "Client reviews",
+              "links": 0,
+              "optional": false
+            },
+            {
+              "name": "Frequently asked questions",
+              "links": 0,
+              "optional": false
+            },
+            {
+              "name": "Contact and legal details",
+              "links": 3,
+              "optional": false
+            },
+            {
+              "name": "Notes",
+              "links": 0,
+              "optional": false
+            },
+            {
+              "name": "Optional",
+              "links": 4,
+              "optional": true
+            }
+          ],
+          "warnings": [
+            "33 list item(s) are not in the \"- [name](url): note\" form",
+            "section \"Our services in the towns around Verona\" has no links",
+            "section \"Our mission\" has no links",
+            "section \"Services and pricing (VAT included, prices are \"starting fro\" has no links",
+            "section \"Monthly maintenance plans\" has no links",
+            "section \"Portfolio\" has no links",
+            "section \"Case studies (problem, solution, result)\" has no links",
+            "section \"Blog\" has no links",
+            "section \"Client reviews\" has no links",
+            "section \"Frequently asked questions\" has no links",
+            "section \"Notes\" has no links"
+          ]
+        }
+      },
+      "ssl": {
+        "status": "ready",
+        "report": {
+          "certificate": {
+            "issuer": "C=US, O=Let's Encrypt, CN=YR1",
+            "expired": false,
+            "subject": "CN=www.nfw.run",
+            "validTo": "2027-01-19T14:59:29.000Z",
+            "verifyOk": true,
+            "validFrom": "2026-10-21T14:59:30.000Z",
+            "notYetValid": false,
+            "daysToExpiry": 61,
+            "hostnameCovered": true,
+            "alternativeNames": [
+              "www.nfw.run"
+            ]
+          },
+          "httpVersion": "http/2",
+          "httpsEnabled": true,
+          "wwwCanonicalHost": "www.nfw.run",
+          "httpToHttpsStatus": 308,
+          "httpToHttpsVerdict": "permanent",
+          "wwwRedirectConsistent": true
+        }
+      },
+      "redirect": {
+        "status": "ready",
+        "report": {
+          "hops": [],
+          "loop": false,
+          "hints": [],
+          "finalUrl": "https://www.nfw.run",
+          "hopCount": 0,
+          "finalStatus": 200,
+          "wwwCanonicalHost": "www.nfw.run",
+          "httpToHttpsStatus": 308,
+          "httpToHttpsVerdict": "permanent",
+          "wwwRedirectConsistent": true
+        }
+      },
+      "robots-sitemap": {
+        "status": "ready",
+        "report": {
+          "robots": {
+            "found": true,
+            "agents": [
+              {
+                "via": "own_group",
+                "agent": "gptbot",
+                "access": "allowed"
+              },
+              {
+                "via": "own_group",
+                "agent": "oai-searchbot",
+                "access": "allowed"
+              },
+              {
+                "via": "wildcard",
+                "agent": "chatgpt-user",
+                "access": "partly_blocked"
+              },
+              {
+                "via": "own_group",
+                "agent": "claudebot",
+                "access": "allowed"
+              },
+              {
+                "via": "wildcard",
+                "agent": "claude-web",
+                "access": "partly_blocked"
+              },
+              {
+                "via": "wildcard",
+                "agent": "anthropic-ai",
+                "access": "partly_blocked"
+              },
+              {
+                "via": "own_group",
+                "agent": "perplexitybot",
+                "access": "allowed"
+              },
+              {
+                "via": "own_group",
+                "agent": "google-extended",
+                "access": "allowed"
+              },
+              {
+                "via": "wildcard",
+                "agent": "ccbot",
+                "access": "partly_blocked"
+              },
+              {
+                "via": "wildcard",
+                "agent": "applebot-extended",
+                "access": "partly_blocked"
+              }
+            ],
+            "excerpt": "User-Agent: *\nAllow: /\nDisallow: /api/\n\nUser-Agent: OAI-SearchBot\nAllow: /\n\nUser-Agent: PerplexityBot\nAllow: /\n",
+            "blocksAi": false,
+            "warnings": [],
+            "blocksEveryone": false,
+            "sitemapDeclarations": [
+              "https://www.nfw.run/sitemap.xml",
+              "https://www.nfw.run/sitemap-audits.xml",
+              "https://www.nfw.run/sitemap-local.xml"
+            ]
+          },
+          "sitemap": {
+            "found": true,
+            "isIndex": false,
+            "urlCount": 780,
+            "inSitemap": true,
+            "childSitemaps": 0
+          }
+        }
+      },
+      "schema": {
+        "status": "ready",
+        "report": {
+          "types": [
+            "FAQPage",
+            "Organization",
+            "Person",
+            "ProfessionalService",
+            "Review",
+            "WebPage",
+            "WebSite"
+          ],
+          "blocks": 7,
+          "entities": [
+            {
+              "type": "ProfessionalService, Organization",
+              "errors": [],
+              "warnings": []
+            },
+            {
+              "type": "WebSite",
+              "errors": [],
+              "warnings": [
+                "missing potentialAction"
+              ]
+            },
+            {
+              "type": "WebPage",
+              "errors": [],
+              "warnings": []
+            },
+            {
+              "type": null,
+              "errors": [
+                "missing @type"
+              ],
+              "warnings": []
+            },
+            {
+              "type": null,
+              "errors": [
+                "missing @type"
+              ],
+              "warnings": []
+            },
+            {
+              "type": "Person",
+              "errors": [],
+              "warnings": []
+            },
+            {
+              "type": "Person",
+              "errors": [],
+              "warnings": []
+            },
+            {
+              "type": "Person",
+              "errors": [],
+              "warnings": []
+            },
+            {
+              "type": "Review",
+              "errors": [],
+              "warnings": []
+            },
+            {
+              "type": "Review",
+              "errors": [],
+              "warnings": []
+            },
+            {
+              "type": "FAQPage",
+              "errors": [],
+              "warnings": []
+            }
+          ],
+          "malformed": 0,
+          "contextIssues": [
+            "block 4: @context is not schema.org"
+          ],
+          "malformedExcerpts": []
+        }
+      },
+      "meta-tags": {
+        "status": "ready",
+        "report": {
+          "title": {
+            "value": "Web agency a Verona: siti web, app e SEO | NFW Web Studio",
+            "length": 57,
+            "status": "good"
+          },
+          "issues": [],
+          "canonical": "https://www.nfw.run/",
+          "openGraph": {
+            "url": true,
+            "type": true,
+            "image": true,
+            "title": true,
+            "missing": []
+          },
+          "twitterCard": true,
+          "metaDescription": {
+            "value": "Web agency a Verona per aziende e professionisti: landing page da €650 e siti web completi da €1450, IVA inclusa, online in circa una settimana.",
+            "length": 144,
+            "status": "good"
+          },
+          "metaRobotsIndex": true,
+          "metaRobotsFollow": true
+        }
+      },
+      "techs": {
+        "status": "ready",
+        "report": {
+          "technologies": [
+            {
+              "name": "Next.js",
+              "categories": [
+                "JavaScript frameworks",
+                "Web frameworks",
+                "Web servers",
+                "Static site generator"
+              ]
+            },
+            {
+              "name": "React",
+              "categories": [
+                "JavaScript frameworks"
+              ]
+            }
+          ]
+        }
+      },
+      "speed": {
+        "status": "ready",
+        "report": {
+          "cls": 0,
+          "error": null,
+          "fcpMs": 1371,
+          "lcpMs": 3321,
+          "tbtMs": 28,
+          "ttfbMs": 5,
+          "available": true,
+          "speedIndexMs": 1815,
+          "performanceScore": 92
+        }
+      }
+    }
+  }
+}

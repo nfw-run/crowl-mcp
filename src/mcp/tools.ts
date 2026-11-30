@@ -1,0 +1,1603 @@
+// Ported from src/lib/mcp/tools.ts of the website. What differs: the website's
+// modules are the `core/` ports, the website's own texts, prices, methodology,
+// page addresses and opt out list come from the content documents
+// (`../content/`) instead of being imported, `memoFetch` and the Next data cache
+// are the in memory TTL cache of `core/cache.ts`, and `getPrices` and the
+// helpers that need a document are async.
+import { ContentUnavailable, content } from "../content/index.js";
+import { checksOf, checkText, fixText } from "../core/auditCheckCopy.js";
+import { scoreFixCopy, topFixes } from "../core/auditCommentary.js";
+import {
+  aiRulesDiffer,
+  aiCrawlabilityScoreOf,
+  homepageResult,
+  mainPageOf,
+  scoreFindingsOf,
+  siteChecksOf,
+  siteMetricsOf,
+  type SiteCheck,
+} from "../core/auditScore.js";
+import { auditProfileOf } from "../core/auditProfile.js";
+import { auditSiteKey, homepageUrl, pageUrl } from "../core/auditSlug.js";
+import { isOptedOut } from "../core/optOut.js";
+import { boundedSignal, currentContext, timeLeft, withToolContext, type ToolContext } from "../core/requestContext.js";
+import { AUDITS_EMAIL, MCP_KEYS_URL } from "./keysUrl.js";
+import {
+  DASHBOARD_API_URL,
+  fetchAiCrawlabilityScoreRules,
+  type AiCheckKey,
+  type AiCrawlabilityScoreResult,
+  type AuditToolCheckResponse,
+  type AuditToolCreateResponse,
+  type AuditToolId,
+  type DivisionLevel,
+  type DivisionSearchResponse,
+  type NationalAverageResponse,
+  type PublicScanErrorResponse,
+  type PublicScanResponse,
+  type PublicScanToolReports,
+  type ScanListResponse,
+  type ScanStateResponse,
+  type ScanStats,
+  type ScanWithStats,
+} from "../core/dashboardApi.js";
+import { contactsSection } from "../core/auditContacts.js";
+import type { BreakdownKind, PlaceMetric, ScanSection } from "./definitions.js";
+import { COMPARISON_TOLERANCE } from "../core/scanFormat.js";
+import { reportPath, SCAN_REVALIDATE_SECONDS, scanPath, scanSlug, scanVersion } from "../core/scans.js";
+import {
+  HUGGING_FACE_DATASET_URL,
+  KAGGLE_DATASET_URL,
+  ZENODO_COMMUNITY_URL,
+  scanArchive,
+  type ScanArchive,
+} from "../core/openData.js";
+import { auditPages } from "../core/publicScans.js";
+import { cleanLead, insertLead, pingLead } from "../core/contactLeads.js";
+import {
+  methodologyAttribution,
+  methodologyCitation,
+  methodologyDoc,
+  methodologyLayers,
+  type MethodologyTopic,
+} from "../core/methodology.js";
+import { isBackendDown, maintenanceUntil } from "../core/auditDown.js";
+import { cachedFetch } from "../core/cache.js";
+import { siteUrls } from "../core/siteUrls.js";
+import type { Locale } from "../core/locale.js";
+
+/**
+ * What the MCP server's tools do (`definitions.ts` describes them,
+ * `http.ts` serves them), as plain functions the route and the tests
+ * call alike. Each answers `{ ok: true, ... }` or a refusal the model can act
+ * on: `{ ok: false, error, status?, retryAfterSeconds? }`.
+ *
+ * The audit is the same one the form on `/audits` runs: the dashboard's
+ * public scans. The server relays them with the backend token
+ * (`MCP_SERVER_API_TOKEN`) and names the person it relays for, their API
+ * key or account, in `X-NFW-Client-IP` (as `key:<id>` or `user:<id>`), so each
+ * caller keeps their own hourly limit instead of all of them sharing ours.
+ */
+
+export type ToolError = { ok: false; error: string; status?: number; hint?: string; retryAfterSeconds?: number };
+
+// The request's context (who it is for, its deadline and its cancellation) lives in `core/requestContext.ts`,
+// because the `core/` modules read it too; the tools and their tests keep importing it from here.
+export { timeLeft, withToolContext, type ToolContext };
+
+/** A signal that aborts after `limitMs`, or sooner when the request's deadline is near or the request is cancelled. */
+export function dashboardSignal(context: ToolContext | undefined = currentContext(), limitMs = 10_000): AbortSignal {
+  return boundedSignal(limitMs, context);
+}
+
+/**
+ * What the answers take from the `site` document: the page addresses, the
+ * audits mailbox and the booking link. (Where an API key is made and the audits
+ * mailbox are written out in `keysUrl.ts` too, for the refusals, which must not
+ * need the website.)
+ */
+async function siteInfo() {
+  const doc = await content.get("site");
+  return { urls: siteUrls(doc), auditsEmail: doc.site.auditsEmail, calendlyUrl: doc.site.calendlyUrl };
+}
+type SiteInfo = Awaited<ReturnType<typeof siteInfo>>;
+
+/**
+ * `fetch` for the dashboard, with a time limit: `limitMs` at most (10 seconds
+ * unless the call says otherwise), and never past the request's deadline minus
+ * a margin. A caller's own `init.signal` still applies. A hung dashboard call
+ * rejects with an abort error, which each tool turns into `UNREACHABLE` (or, for
+ * the long poll of `run_check`, into "still running"): a request is never left open.
+ */
+export function dashboardFetch(
+  url: string,
+  init: RequestInit & { ttl?: number } = {},
+  context: ToolContext | undefined = currentContext(),
+  limitMs = 10_000,
+): Promise<Response> {
+  const { ttl, ...rest } = init;
+  // The request's own signal (the caller left) is part of it, and so is a caller's `init.signal`.
+  const signal = boundedSignal(limitMs, context, rest.signal ?? undefined);
+  // `ttl` keeps a successful answer for that many seconds (`core/cache.ts`): scan reads are the same for everyone.
+  return cachedFetch(url, { ...rest, signal }, ttl);
+}
+
+const OPTED_OUT: ToolError = {
+  ok: false,
+  error: "The owner of this site asked not to appear in the public audit, so it cannot be audited or shown here.",
+};
+
+/**
+ * What a refusal means for an assistant that has to tell a person, by status:
+ * the dashboard's own sentence stays in `error`, this only adds what to do.
+ */
+function refusalHint(status: number): string | undefined {
+  switch (status) {
+    case 401:
+      return `This sign in or API key is not accepted by the audit service. Connect again, or make a new API key in your account: ${MCP_KEYS_URL}.`;
+    case 403:
+      return `This site cannot be audited here: its owner asked not to be audited, or it is a kind of site we do not audit (adult, gambling and similar). Do not retry. If it looks like a mistake, write to ${AUDITS_EMAIL}.`;
+    case 429:
+      return "A limit was reached (different pages an hour for this key, or too many audits of this site). Wait for retryAfterSeconds, then try again.";
+    case 503:
+      return "The audit service is paused or busy. Try again after retryAfterSeconds.";
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * The audit service is down: its maintenance flag is on (`code: "maintenance"`), or a gateway page that is not the
+ * backend's answered (`lib/auditDown.ts`). Said in words an assistant can pass on: paused, the expected end when the
+ * backend gave one, try later. A refusal of the request itself (a bad URL, a limit, a full queue) is never this.
+ */
+function maintenanceRefusal(status: number, body: unknown, retryAfterSeconds: number | undefined): ToolError {
+  const until = maintenanceUntil(body);
+  return {
+    ok: false,
+    status,
+    error: `Audits and checks are paused for maintenance${until ? `, expected back by ${until}` : ""}. Try again later${retryAfterSeconds ? `, in about ${Math.max(1, Math.ceil(retryAfterSeconds / 60))} minutes` : ""}.`,
+    hint: "This is the audit service being down, not a problem with the site or the request. Do not retry in a loop: wait for retryAfterSeconds. Reports already made, scans and the methodology still work.",
+    ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
+  };
+}
+
+/** A dashboard refusal, passed through with its message, status and wait. It needs nothing from the website. */
+async function refusal(response: Response, startsWork = false): Promise<ToolError> {
+  const body = (await response.json().catch(() => null)) as PublicScanErrorResponse | null;
+  // The dashboard enforces the opt out itself: its 403 for an opted out site is the same answer our own check gives.
+  // It says `reason: "opted_out"`; a dashboard from before that only had the message.
+  if (response.status === 403 && (body?.reason === "opted_out" || body?.code === "opted_out" || body?.error?.includes("asked not to be audited"))) return OPTED_OUT;
+  const header = Number(response.headers.get("retry-after"));
+  const retryAfterSeconds = body?.retryAfterSeconds ?? (Number.isFinite(header) && header > 0 ? header : undefined);
+  // Only `start_audit` and `run_check` start work, so only they can be told the service is down.
+  if (startsWork && isBackendDown({ status: response.status, json: body })) return maintenanceRefusal(response.status, body, retryAfterSeconds);
+  const hint = refusalHint(response.status);
+  return {
+    ok: false,
+    status: response.status,
+    error: body?.error ?? `The audit service answered ${response.status}.`,
+    ...(hint ? { hint } : {}),
+    ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
+  };
+}
+
+const notAudited = (site: SiteInfo): ToolError => ({
+  ok: false,
+  error: `This site was not audited: we do not audit adult, gambling or similar sites. If that looks like a mistake, write to ${site.auditsEmail}.`,
+});
+
+const UNREACHABLE: ToolError = { ok: false, status: 503, error: "The audit service cannot be reached right now." };
+
+/** The report's address on nfw.run, once the audit has a page. */
+function auditUrl(site: SiteInfo, slug: string | null, locale: Locale): string | null {
+  return slug ? site.urls.auditReport(slug, locale) : null;
+}
+
+/**
+ * The headers that name the person a call is relayed for: the backend token and
+ * the caller as `X-NFW-Client-IP: <relayAs>` (`key:<id>` or `user:<id>`, as the
+ * backend's introspection said), so the dashboard applies the caller's priority
+ * and limits (and shows technology versions to priority 4 or higher). Without
+ * the token the dashboard would ignore both.
+ */
+function relayHeaders(relayAs: string): Record<string, string> {
+  const token = process.env.MCP_SERVER_API_TOKEN;
+  return token ? { Authorization: `Bearer ${token}`, "X-NFW-Client-IP": relayAs } : {};
+}
+
+/* ---------- start_audit ---------- */
+
+export async function startAudit(
+  { url, locale = "en" }: { url: string; locale?: Locale },
+  context: ToolContext,
+) {
+  const { relayAs } = context;
+  const homepage = homepageUrl(url);
+  if (await isOptedOut(homepage)) return OPTED_OUT;
+  let response: Response;
+  try {
+    response = await dashboardFetch(`${DASHBOARD_API_URL}/public-scans`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...relayHeaders(relayAs) },
+      body: JSON.stringify({ url: homepage, language: locale }),
+    }, context);
+  } catch {
+    return UNREACHABLE;
+  }
+  if (!response.ok) return refusal(response, true);
+  const data = (await response.json()) as PublicScanResponse;
+  return {
+    ok: true as const,
+    requestId: data.requestId,
+    website: data.website,
+    status: data.status,
+    /** `false` when the same site was asked for within 30 minutes: this is that request. */
+    created: data.created ?? true,
+    queuePosition: data.queue?.position ?? null,
+    estimatedResultSeconds: data.estimatedResultSeconds,
+    pollAfterMs: data.pollAfterMs,
+    next: "Call get_audit with this requestId to follow the audit.",
+  };
+}
+
+/** What the AI Crawlability Score is, in a sentence a model can repeat without inventing the rest. */
+const AI_CRAWLABILITY_SCORE_MEANING: Record<Locale, string> = {
+  en: "A 0 to 100 score of how ready a site is to be read and cited by AI assistants, the sum of weighted points such as server rendered content, AI crawler access in robots.txt, structured data, a sitemap and llms.txt. Higher is better; rules change over time, so compare scores only under the same rules version.",
+  it: "Un punteggio da 0 a 100 che dice quanto un sito è pronto per essere letto e citato dagli assistenti AI, la somma di punti pesati come contenuto reso lato server, accesso dei crawler AI in robots.txt, dati strutturati, sitemap e llms.txt. Più è alto, meglio è; le regole cambiano nel tempo, quindi confronta i punteggi solo con la stessa versione delle regole.",
+};
+
+/** What the audit says about technology versions: the dashboard decides, by the key's priority. */
+const TECHNOLOGIES_NOTE =
+  "Version numbers only for an API key of priority 4 or higher; otherwise names and categories. A technology without a version here means the key does not see them, not that none was detected.";
+
+/** The site block of an audit, with the rule on technology versions. */
+function siteOf(result: Parameters<typeof auditProfileOf>[0]) {
+  return {
+    ...auditProfileOf(result, Date.now(), { keepVersions: true }),
+    technologiesNote: TECHNOLOGIES_NOTE,
+  };
+}
+
+/** What to hand the person once an audit has shown them what to fix. */
+function contactFor(site: SiteInfo, locale: Locale) {
+  return {
+    message:
+      locale === "it"
+        ? "Vuoi risolvere questi punti? Chi segue il tuo sito può farlo; se preferisci che ce ne occupiamo noi, scrivici o prenota una call di 30 minuti."
+        : "Want these fixed? Whoever looks after your site can do it; if you would rather we did, write to us or book a 30 minute call.",
+    contactUrl: site.urls.page("/contact-us", locale),
+    bookCallUrl: site.calendlyUrl,
+    requestQuote:
+      locale === "it"
+        ? "Se la persona chiede di essere ricontattata o di avere un preventivo, usa lo strumento request_quote: mostra prima il link alla privacy policy e chiedi il suo consenso."
+        : "If the person asks to be contacted or quoted, use the request_quote tool: show the privacy policy link first and ask for their consent.",
+    prices: "Call get_prices for starting prices.",
+  };
+}
+
+/* ---------- check details (toolReports) ---------- */
+
+/** Most entries of a list kept in a check report, and of a technology list; the count of what was cut is in `truncated`. */
+export const CHECK_LIST_CAP = 25;
+export const CHECK_TECHNOLOGIES_CAP = 60;
+
+const REBUILT_NOTE =
+  "This audit is from before 19 November 2026: it did not record llms.txt, robots.txt and sitemap, structured data, meta tags and redirects in detail (those checks are not_recorded). A new audit (start_audit) records them.";
+
+/**
+ * A report as the dashboard gave it, with every list cut to `CHECK_LIST_CAP`
+ * entries (`CHECK_TECHNOLOGIES_CAP` for technologies) and the full count of
+ * each cut list written to `truncated` under its path. Null versions are
+ * dropped, so a technology carries `version` only when the key sees it.
+ */
+function capped(value: unknown, path: string, truncated: Record<string, number>): unknown {
+  if (Array.isArray(value)) {
+    const cap = path.endsWith(".technologies") ? CHECK_TECHNOLOGIES_CAP : CHECK_LIST_CAP;
+    if (value.length > cap) truncated[path] = value.length;
+    return value.slice(0, cap).map((item) => capped(item, path, truncated));
+  }
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([key, item]) => !(key === "version" && (item === null || item === undefined)))
+        .map(([key, item]) => [key, capped(item, `${path}.${key}`, truncated)]),
+    );
+  }
+  return value;
+}
+
+/**
+ * Each check of the audit with its status and report, from the public scan's
+ * `toolReports`: what the single check tools read (llms.txt validation, structured
+ * data entities, meta tags, robots.txt AI agents and sitemap, redirect chain,
+ * certificate, spam lists, server response time, technologies). `null` when the
+ * dashboard sent none (an older dashboard, a content policy audit, or a run that
+ * ended with nothing), never an error.
+ */
+export function checkDetailsOf(reports: PublicScanToolReports | null | undefined) {
+  if (!reports) return null;
+  const truncated: Record<string, number> = {};
+  const checks: Record<string, { status: string; report?: unknown }> = {};
+  for (const [tool, check] of Object.entries(reports.checks)) {
+    if (!check) continue;
+    let report: unknown = check.report;
+    // The order of the spam lists is not guaranteed by the dashboard.
+    if (tool === "blacklist" && report && typeof report === "object" && Array.isArray((report as { lists?: unknown }).lists)) {
+      const lists = [...(report as { lists: { list: string }[] }).lists].sort((a, b) => a.list.localeCompare(b.list, "en"));
+      report = { ...(report as object), lists };
+    }
+    checks[tool] = {
+      status: check.status,
+      ...(check.status === "ready" && report ? { report: capped(report, tool, truncated) } : {}),
+    };
+  }
+  return {
+    source: reports.source,
+    ...(reports.source === "rebuilt" ? { note: REBUILT_NOTE } : {}),
+    checks,
+    ...(checks.techs?.report ? { technologiesNote: TECHNOLOGIES_NOTE } : {}),
+    ...(Object.keys(truncated).length > 0
+      ? { truncated, truncatedNote: `Lists are cut to ${CHECK_LIST_CAP} entries (technologies ${CHECK_TECHNOLOGIES_CAP}); truncated gives the full count of each cut list.` }
+      : {}),
+  };
+}
+
+/* ---------- get_audit ---------- */
+
+/** One line of the audit's checklist, in the report's words: what it found and, when not ok, the fix. */
+function checkRowOf(check: SiteCheck, checks: ReturnType<typeof checksOf>) {
+  const copy = checks[check.key];
+  return {
+    key: check.key,
+    label: copy.label,
+    status: check.status,
+    found: checkText(copy, check),
+    ...(check.status === "ok" ? {} : { fix: fixText(copy, check) }),
+    ...(check.total !== undefined ? { failingPages: check.failing ?? 0, pages: check.total } : {}),
+  };
+}
+
+/**
+ * Each point of an AI Crawlability Score: its name on the score page and its
+ * result, 0 to 1 (`null` when it could not be measured, which leaves it out
+ * of the score).
+ */
+function aiPointsOf(score: AiCrawlabilityScoreResult, names: Record<string, { name: string }>) {
+  return Object.entries(score.checks).map(([key, value]) => ({
+    key,
+    name: names[key as AiCheckKey]?.name ?? key,
+    result: value === null || value === undefined ? null : Math.round(value * 100) / 100,
+  }));
+}
+
+const CONTACTS_NOTE: Record<Locale, string> = {
+  en: "Read from the audited page only. \"Shown\" means on screen or in a collapsed navigation menu. Phone numbers, emails and handles are never returned, only their categories and kinds. Forms are looked at, never submitted. This is not a contact score, and a null or notMeasured part was not measured, which is not the same as nothing found.",
+  it: "Letto dalla sola pagina analizzata. \"Mostrato\" vuol dire visibile a schermo o in un menu di navigazione chiuso. Numeri di telefono, email e profili non vengono mai restituiti, solo le loro categorie e tipi. I moduli vengono guardati, mai inviati. Non è un punteggio dei contatti, e una parte null o notMeasured non è stata misurata, che non equivale a non aver trovato nulla.",
+};
+
+/**
+ * How a visitor can reach the business, as the audit page shows it: the main
+ * page's contacts, channels and forms, the contact page and the email domain's
+ * mail records. A part the audit did not measure (an audit from before 21
+ * October 2026, or a page that was not measured) is `notMeasured`, never an
+ * empty list.
+ */
+function contactsBlockOf(result: Parameters<typeof mainPageOf>[0], locale: Locale) {
+  const section = contactsSection(mainPageOf(result), result.completion);
+  const { contacts, forms, contactPage } = section;
+  const notMeasured = (state: "absent" | "unmeasured") => ({
+    state: "notMeasured" as const,
+    reason: state === "absent" ? "The audit predates contacts and forms (21 October 2026)." : "The page was not measured.",
+  });
+  return {
+    contacts:
+      contacts.state === "measured"
+        ? {
+            state: "measured" as const,
+            phones: contacts.phones,
+            emails: contacts.emails,
+            channels: contacts.channels,
+            nothingShown: contacts.nothing,
+            renderIssues: contacts.renderIssues.map((i) => ({ kind: i.kind, issue: i.issue })),
+            phoneNotAboveFoldOnMobile: contacts.phoneNotAboveFoldOnMobile,
+            invalidPhoneLinks: contacts.invalidPhones,
+          }
+        : notMeasured(contacts.state),
+    forms:
+      forms.state === "measured"
+        ? {
+            state: "measured" as const,
+            total: forms.total,
+            contactForms: forms.contactForms.map((form) => ({
+              provider: form.provider,
+              facts: form.facts.map((fact) => ({ fact: fact.key, tone: fact.tone, ...(fact.n !== undefined ? { n: fact.n } : {}) })),
+              endpoint: form.facts.some((f) => f.key === "endpointBroken" || f.key === "endpointBrokenCf7")
+                ? ("broken" as const)
+                : form.facts.some((f) => f.key === "endpointAnswered")
+                  ? ("answered" as const)
+                  : ("notProbed" as const),
+            })),
+            otherForms: forms.others,
+          }
+        : notMeasured(forms.state),
+    contactPage:
+      contactPage.state === "notMeasured"
+        ? notMeasured(contacts.state === "absent" ? "absent" : "unmeasured")
+        : contactPage.state === "none"
+          ? { state: "none" as const }
+          : { state: contactPage.state, url: contactPage.url, audited: contactPage.state === "audited" },
+    emailMx: section.emailMx ? { domainsChecked: section.emailMx.checked, withoutMx: section.emailMx.withoutMx } : null,
+    note: CONTACTS_NOTE[locale],
+  };
+}
+
+export async function getAudit(
+  { requestId, locale = "en" }: { requestId: string; locale?: Locale },
+  context?: ToolContext,
+) {
+  let response: Response;
+  try {
+    response = await dashboardFetch(`${DASHBOARD_API_URL}/public-scans/${encodeURIComponent(requestId)}`, {
+      // The caller's key, so the dashboard shows technology versions to a key of priority 4 or higher.
+      headers: context ? relayHeaders(context.relayAs) : {},
+    }, context);
+  } catch {
+    return UNREACHABLE;
+  }
+  if (!response.ok) return refusal(response);
+  const data = (await response.json()) as PublicScanResponse;
+  if (await isOptedOut(data.website)) return OPTED_OUT;
+  // Refused by the content policy: say it was not audited, without the site.
+  if (data.hidden) return notAudited(await siteInfo());
+
+  const base = {
+    ok: true as const,
+    requestId: data.requestId,
+    website: data.website,
+    status: data.status,
+    requestedAt: data.requestedAt,
+    scannerVersion: data.scannerVersion,
+  };
+  if (data.status === "queued" || data.status === "running") {
+    return {
+      ...base,
+      queuePosition: data.queue?.position ?? null,
+      estimatedResultSeconds: data.estimatedResultSeconds,
+      pollAfterMs: data.pollAfterMs,
+      next: "Call get_audit with this requestId to follow the audit.",
+    };
+  }
+  if (data.status === "failed" || !data.result) {
+    return { ...base, error: data.error ?? data.result?.error ?? "The audit did not finish." };
+  }
+
+  const result = homepageResult(data.result);
+  const metrics = siteMetricsOf(result);
+  const lighthouse = mainPageOf(result)?.lighthouse ?? null;
+  const siteChecks = siteChecksOf(result);
+  const [checkCopy, site, scoreDocument] = await Promise.all([content.get("audit-checks"), siteInfo(), content.get("ai-crawlability-score")]);
+  const checks = checksOf(checkCopy, locale);
+  const pointNames = scoreDocument.points[locale];
+  const fixes = topFixes(siteChecks, scoreFindingsOf(metrics)).map((fix) => {
+    if (fix.kind === "score") return scoreFixCopy(fix, lighthouse, locale);
+    const copy = checks[fix.key];
+    return { label: copy.label, fix: fixText(copy, fix), detail: checkText(copy, fix) };
+  });
+  const legacy = aiCrawlabilityScoreOf(result, "legacyScore");
+  const current = aiCrawlabilityScoreOf(result, "currentScore");
+
+  return {
+    ...base,
+    partial: !result.ok,
+    lighthouse: {
+      performance: metrics.performance,
+      accessibility: metrics.accessibility,
+      bestPractices: metrics.bestPractices,
+      seo: metrics.seo,
+    },
+    aiScore: {
+      meaning: AI_CRAWLABILITY_SCORE_MEANING[locale],
+      /** With the rules live when the audit ran: the report's headline. */
+      atScanTime: legacy ? { rulesVersion: legacy.rulesVersion, score: legacy.score } : null,
+      /** With today's rules: the one to compare audits on. */
+      today: current ? { rulesVersion: current.rulesVersion, score: current.score, points: aiPointsOf(current, pointNames) } : null,
+      ...(aiRulesDiffer(result) && current
+        ? { rulesChangelog: site.urls.changelogVersion(current.rulesVersion, locale) }
+        : {}),
+    },
+    topFixes: fixes,
+    /** Every check the audit could judge, in the report's order: the same checklist a visitor reads. */
+    checks: siteChecks.map((check) => checkRowOf(check, checks)),
+    /** What the site runs on, how it is served, tracked and secured. A group the audit did not record is null and named in notRecorded. */
+    site: siteOf(result),
+    /** How a visitor can reach the business: contacts, channels and forms of the main page, never the numbers or addresses themselves. */
+    contacts: contactsBlockOf(result, locale),
+    /** Each check's own report (llms.txt, structured data, meta tags, robots.txt and sitemap, redirects, certificate, spam lists, server response time, technologies), as the single check tools give it; null when the dashboard sent none. */
+    checkDetails: checkDetailsOf(data.toolReports),
+    reportUrl: auditUrl(site, data.slug, locale),
+    contact: contactFor(site, locale),
+  };
+}
+
+/* ---------- run_check and get_check ---------- */
+
+/** What each check's answer means, so a model does not read more into it than it measures. */
+const CHECK_MEANING: Partial<Record<AuditToolId, string>> = {
+  blacklist: "A site flagged by the content policy is only said to be flagged: the category is never named. A spam list that did not answer is unknown, never clean.",
+  speed: "A Lighthouse mobile lab test of the page, not field data from real visitors.",
+  techs: "Technologies by name and category; version numbers only with an API key of priority 4 or higher.",
+};
+
+/** The checks that wait for the end of the audit: `run_check` waits inline for them only when the dashboard's estimate fits. */
+const LATE_CHECKS: readonly AuditToolId[] = ["speed", "broken-links"];
+
+/** How long `run_check` waits for its own check (the request's deadline, `DEADLINE_MS`, is 120 seconds; this cap is its own and stays under the dashboard's), and the longest wait the dashboard accepts in one call. */
+const RUN_CHECK_WAIT_MS = 45_000;
+const DASHBOARD_MAX_WAIT_MS = 40_000;
+/** Time kept back from the request's deadline: for the answer after the wait, and for the long poll to come back. */
+const RUN_CHECK_RESERVE_MS = 5_000;
+const POLL_RESERVE_MS = 8_000;
+
+type CheckRecord = AuditToolCheckResponse["check"];
+
+/** The estimate to give for a check that is not finished: the dashboard's own, `null` once the check is ready. */
+function checkEstimate(data: CheckRecord): { estimatedResultSeconds?: number } {
+  return data.estimatedResultSeconds === null || data.estimatedResultSeconds === undefined
+    ? {}
+    : { estimatedResultSeconds: data.estimatedResultSeconds };
+}
+
+/** Reads one check from the dashboard and shapes it as get_check answers. */
+async function readCheck(check: AuditToolId, id: string, context?: ToolContext, waitMs?: number) {
+  let response: Response;
+  const wait = waitMs === undefined ? "" : `?waitMs=${Math.floor(waitMs)}`;
+  try {
+    // The dashboard holds a long poll for up to `waitMs`, so the call may take that and a little more.
+    response = await dashboardFetch(`${DASHBOARD_API_URL}/tools/${encodeURIComponent(check)}/${encodeURIComponent(id)}${wait}`, {
+      headers: context ? relayHeaders(context.relayAs) : {},
+    }, context, waitMs === undefined ? undefined : waitMs + 5_000);
+  } catch {
+    return UNREACHABLE;
+  }
+  if (!response.ok) return refusal(response);
+  const data = ((await response.json()) as AuditToolCheckResponse).check;
+  if (await isOptedOut(data.website)) return OPTED_OUT;
+  const truncated: Record<string, number> = {};
+  const report = data.report ? capped(data.report, check, truncated) : null;
+  const finished = data.status === "succeeded" || data.status === "failed";
+  // A check is saved as soon as its stage ends, so it can be succeeded while the audit goes on.
+  const auditStillRunning = data.status === "succeeded" && data.finishedAt === null;
+  return {
+    ok: true as const,
+    checkId: data.id,
+    tool: data.tool ?? check,
+    website: data.website,
+    status: data.status,
+    ...(data.status === "queued" ? { queuePosition: data.queue?.position ?? null } : {}),
+    ...(finished ? {} : { ...checkEstimate(data), pollAfterMs: data.pollAfterMs }),
+    report,
+    ...(Object.keys(truncated).length > 0 ? { truncated } : {}),
+    error: data.error,
+    finishedAt: data.finishedAt,
+    auditStillRunning,
+    next: auditStillRunning
+      ? "The audit of this page is still running in the background, at a lower priority now that this check is ready, so it can take longer: others may land later. Call get_check with the same checkId for another tool, or get_audit with it for everything."
+      : "One audit answers every check of a page: call get_check with the same checkId for another tool, or get_audit with it for everything.",
+    ...(CHECK_MEANING[check] ? { meaning: CHECK_MEANING[check] } : {}),
+  };
+}
+
+/**
+ * The tool's own page on the website, in English (the audit tool's page when the
+ * catalog does not list it), or `null` when the website's content cannot be had:
+ * a check that has been started must still hand back its id.
+ */
+async function checkPageUrl(check: AuditToolId): Promise<string | null> {
+  try {
+    const tool = (await content.get("audit-checks")).tools.find((entry) => entry.id === check);
+    return tool?.pageUrl.en ?? (await siteInfo()).urls.page("/audits", "en");
+  } catch (err) {
+    if (err instanceof ContentUnavailable) return null;
+    throw err;
+  }
+}
+
+/** Test seams for `runCheck`: how long it waits, and the clock it uses. */
+export type RunCheckOptions = {
+  waitMs?: number;
+  now?: () => number;
+};
+
+/**
+ * Starts one single check of one page: the tool's report is read from our full
+ * audit of that page. The call makes one long poll (`?waitMs=`, up to 40
+ * seconds) for its own report and returns it. `speed` and `broken-links` wait
+ * for the end of the audit, so they wait inline only when the dashboard's
+ * estimate fits in the time left, and otherwise return at once. The audit keeps
+ * running in the background either way.
+ */
+export async function runCheck(
+  { check, url }: { check: AuditToolId; url: string },
+  context: ToolContext,
+  options: RunCheckOptions = {},
+) {
+  const { relayAs } = context;
+  if (await isOptedOut(homepageUrl(url))) return OPTED_OUT;
+  const { waitMs = RUN_CHECK_WAIT_MS, now = Date.now } = options;
+  const begun = now();
+  // Before the dashboard is asked to start the check: nothing after it may need the website, or a started check would end without its id.
+  const page = await checkPageUrl(check);
+  let response: Response;
+  try {
+    response = await dashboardFetch(`${DASHBOARD_API_URL}/tools/${encodeURIComponent(check)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...relayHeaders(relayAs) },
+      body: JSON.stringify({ website: pageUrl(url) }),
+    }, context);
+  } catch {
+    return UNREACHABLE;
+  }
+  if (response.status === 501) return { ok: false as const, status: 501, error: "This tool is coming soon." };
+  if (!response.ok) return refusal(response, true);
+  const data = (await response.json()) as AuditToolCreateResponse;
+  const started = data.check;
+  const own = { created: data.created, page };
+
+  let latest: CheckRecord = started;
+  // Never wait past the request's deadline: keep 5 seconds to write the answer, and 8 for the dashboard's long poll to return.
+  const left = Math.min(waitMs - (now() - begun), timeLeft(context) - RUN_CHECK_RESERVE_MS);
+  const fits = !LATE_CHECKS.includes(check) || (started.estimatedResultSeconds ?? Infinity) * 1000 <= left;
+  const wait = Math.min(DASHBOARD_MAX_WAIT_MS, left, timeLeft(context) - POLL_RESERVE_MS);
+  if (fits && wait > 0) {
+    const answer = await readCheck(check, started.id, context, wait);
+    // A refusal (an invalid waitMs, an unreachable dashboard) leaves the started shape as it is.
+    if (answer.ok && (answer.status === "succeeded" || answer.status === "failed")) return { ...answer, ...own };
+    if (answer.ok) {
+      latest = { ...started, status: answer.status, estimatedResultSeconds: "estimatedResultSeconds" in answer ? (answer.estimatedResultSeconds ?? null) : null };
+    }
+  }
+
+  return {
+    ok: true as const,
+    checkId: started.id,
+    tool: started.tool ?? check,
+    website: started.website,
+    status: latest.status,
+    /** `false` when a recent audit of the same page was reused: this is that request. */
+    created: own.created,
+    queuePosition: started.queue?.position ?? null,
+    ...checkEstimate(latest),
+    pollAfterMs: started.pollAfterMs,
+    page: own.page,
+    next: "Call get_check with this check and checkId to follow it. The audit behind it keeps running in the background, at a lower priority once the check's report is in, and can take longer: get_audit follows it.",
+  };
+}
+
+/** Where one check stands, and its report once it exists. */
+export async function getCheck(
+  { check, checkId, id: legacyId }: { check: AuditToolId; checkId?: string; id?: string },
+  context?: ToolContext,
+) {
+  // `id` is the deprecated name of `checkId`, still accepted.
+  const id = checkId ?? legacyId;
+  if (!id) return { ok: false as const, status: 400, error: "checkId is required" };
+  return readCheck(check, id, context);
+}
+
+/* ---------- find_audit ---------- */
+
+export async function findAudit({ host, locale = "en" }: { host: string; locale?: Locale }) {
+  const site = auditSiteKey(homepageUrl(host));
+  if (!site) return { ok: false as const, error: "That is not a host: write it like example.com." };
+  if (await isOptedOut(`https://${site}`)) return OPTED_OUT;
+  const { urls } = await siteInfo();
+  for (const page of await auditPages(300, { only: site })) {
+    if (!page.indexable || auditSiteKey(`https://${page.host}`) !== site) continue;
+    return {
+      ok: true as const,
+      found: true as const,
+      requestId: page.requestId,
+      host: page.host,
+      requestedAt: page.requestedAt,
+      reportUrl: urls.auditReport(page.slug, locale),
+      next: "Call get_audit with this requestId for its scores and fixes.",
+    };
+  }
+  return { ok: true as const, found: false as const, next: "No public audit of this site yet: start_audit makes one." };
+}
+
+/* ---------- get_prices ---------- */
+
+/** The pricing page's own tables (the `prices` document), so the tool quotes nothing the page does not. */
+export async function getPrices({ locale = "en" }: { locale?: Locale }) {
+  const { prices } = await content.get("prices");
+  return { ok: true as const, ...prices[locale] };
+}
+
+/* ---------- search_divisions ---------- */
+
+export async function searchDivisions({
+  term,
+  country,
+  level,
+  limit,
+}: {
+  term: string;
+  country?: string;
+  level?: DivisionLevel;
+  limit?: number;
+}) {
+  const query = new URLSearchParams();
+  if (country) query.set("country", country);
+  if (level) query.set("level", level);
+  if (limit) query.set("limit", String(limit));
+  let response: Response;
+  try {
+    response = await dashboardFetch(
+      `${DASHBOARD_API_URL}/divisions/search-norm/${encodeURIComponent(term.trim())}?${query}`,
+    );
+  } catch {
+    return UNREACHABLE;
+  }
+  if (!response.ok) return refusal(response);
+  const data = (await response.json()) as DivisionSearchResponse;
+  return {
+    ok: true as const,
+    term: data.term,
+    count: data.count,
+    divisions: data.divisions,
+    next: "Call get_scan or find_scan with a division's id to read its scans.",
+  };
+}
+
+/* ---------- find_scan ---------- */
+
+/** Lowercase, accents removed: how the dashboard matches names too. */
+const normalize = (value: string) =>
+  value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+
+/** Every scan, newest first, optionally of one division; `null` when the dashboard fails. */
+async function listScans(divisionId?: string): Promise<ScanWithStats[] | "unreachable" | Response> {
+  const query = new URLSearchParams({ limit: "200" });
+  if (divisionId) query.set("divisionId", divisionId);
+  let response: Response;
+  try {
+    response = await dashboardFetch(`${DASHBOARD_API_URL}/scans?${query}`, { ttl: SCAN_REVALIDATE_SECONDS });
+  } catch {
+    return "unreachable";
+  }
+  if (!response.ok) return response;
+  return ((await response.json()) as ScanListResponse).scans ?? [];
+}
+
+export async function findScan({
+  place,
+  divisionId,
+  locale = "en",
+}: {
+  place?: string;
+  divisionId?: string;
+  locale?: Locale;
+}) {
+  if (!place?.trim() && !divisionId) {
+    return { ok: false as const, error: "Give a place name (e.g. Verona) or a divisionId from search_divisions." };
+  }
+  const listed = await listScans(divisionId);
+  if (listed === "unreachable") return UNREACHABLE;
+  if (!Array.isArray(listed)) return refusal(listed);
+
+  const term = place ? normalize(place) : null;
+  const finished = listed.filter((scan) => scan.status === "finished");
+  const matches = finished.filter((scan) => !term || normalize(scan.division.name).includes(term));
+  if (matches.length === 0) {
+    return {
+      ok: true as const,
+      found: false as const,
+      next: "No finished scan of that place. search_divisions finds a place's exact name and id; only a few cities are scanned so far.",
+    };
+  }
+  const { urls } = await siteInfo();
+  return {
+    ok: true as const,
+    found: true as const,
+    scans: matches.map((scan) => ({
+      scanId: scan.scanId,
+      slug: scanSlug(scan),
+      division: scan.division,
+      period: scan.period,
+      scannerVersion: scanVersion(scan),
+      startedAt: scan.startedAt,
+      finishedAt: scan.finishedAt,
+      /** The place's newest report: the one its permanent address shows. */
+      latest: reportPath(scan, finished) !== `/state-of-the-web/${scanSlug(scan)}`,
+      reportUrl: urls.scanReport(reportPath(scan, finished), locale),
+    })),
+    next: "Call get_scan with a scanId for the report's figures.",
+  };
+}
+
+/* ---------- which scan a tool means ---------- */
+
+/** What names a scan: its id or slug, or a place with an optional month and scanner version. */
+export type ScanSelector = {
+  scanId?: string;
+  place?: string;
+  divisionId?: string;
+  /** The month, "YYYY-MM"; the newest scan of the place when omitted. */
+  period?: string;
+  scannerVersion?: string;
+};
+
+/**
+ * The scan id a selector means. A `scanId` is used as given. A place (by name
+ * or `divisionId`) means its newest finished scan, narrowed by `period` and
+ * `scannerVersion` when given. A name that fits several places is never
+ * guessed: an exact name beats a partial one, and a tie is handed back as
+ * `candidates` for the caller to choose from with a `divisionId`.
+ */
+async function resolveScanId(
+  selector: ScanSelector,
+): Promise<{ scanId: string } | { answer: Record<string, unknown> & { ok: boolean } }> {
+  if (selector.scanId) return { scanId: selector.scanId };
+  if (!selector.place?.trim() && !selector.divisionId) {
+    return {
+      answer: {
+        ok: false,
+        error: "Give a scanId, or a place name (e.g. Verona) or a divisionId, to say which scan you mean.",
+      },
+    };
+  }
+  const listed = await listScans(selector.divisionId);
+  if (listed === "unreachable") return { answer: UNREACHABLE };
+  if (!Array.isArray(listed)) return { answer: await refusal(listed) };
+
+  const term = selector.place ? normalize(selector.place) : null;
+  const scans = listed
+    .filter((scan) => scan.status === "finished")
+    .filter((scan) => !selector.divisionId || scan.division.id === selector.divisionId)
+    .filter((scan) => !term || normalize(scan.division.name).includes(term))
+    .filter((scan) => !selector.period || scan.period === selector.period)
+    .filter((scan) => !selector.scannerVersion || scanVersion(scan) === selector.scannerVersion)
+    .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+
+  let places = [...new Set(scans.map((scan) => scan.division.id))];
+  if (term && places.length > 1) {
+    const exact = places.filter((id) => normalize(scans.find((s) => s.division.id === id)!.division.name) === term);
+    if (exact.length > 0) places = exact;
+  }
+  if (places.length === 0) {
+    return {
+      answer: {
+        ok: true,
+        found: false,
+        next: "No finished scan matches. find_scan lists a place's scans, and search_divisions finds a place's exact name and id.",
+      },
+    };
+  }
+  if (places.length > 1) {
+    return {
+      answer: {
+        ok: true,
+        found: false,
+        ambiguous: true,
+        candidates: places.map((id) => {
+          const newest = scans.find((s) => s.division.id === id)!;
+          return {
+            divisionId: id,
+            name: newest.division.name,
+            level: newest.division.level,
+            countryCode: newest.division.countryCode,
+            newestScanId: newest.scanId,
+            newestPeriod: newest.period,
+          };
+        }),
+        next: "More than one place fits that name: call again with the divisionId of the one meant.",
+      },
+    };
+  }
+  return { scanId: scans.find((s) => s.division.id === places[0])!.scanId };
+}
+
+/* ---------- get_scan ---------- */
+
+/** A report's headline figures, plus the sections the caller asked for. */
+function summarizeStats(stats: ScanStats, sections: readonly ScanSection[], locale: Locale) {
+  const has = (section: ScanSection) => sections.includes(section);
+  const ai = stats.aiScore;
+  return {
+    businesses: {
+      total: stats.activities.total,
+      withWebsite: stats.activities.withWebsite,
+      withWorkingWebsite: stats.activities.withWorkingWebsite,
+    },
+    sites: stats.sites,
+    lighthouse: stats.lighthouse,
+    aiScore: {
+      meaning: AI_CRAWLABILITY_SCORE_MEANING[locale],
+      sites: ai.sites,
+      average: ai.average,
+      median: ai.median ?? null,
+      rulesVersion: ai.rulesVersion ?? null,
+      today: ai.currentScore
+        ? { rulesVersion: ai.currentScore.rulesVersion, average: ai.currentScore.average, median: ai.currentScore.median }
+        : null,
+    },
+    pages: stats.pages,
+    searchConsole: stats.searchConsole,
+    sitemap: stats.sitemap ?? null,
+    ...(has("layers") ? { byLayer: stats.activities.byLayer } : {}),
+    ...(has("aiChecks")
+      ? { aiChecks: { atScanTime: ai.checks, today: ai.currentScore?.checks ?? null } }
+      : {}),
+    ...(has("issues") ? { issues: stats.issues ?? null } : {}),
+    ...(has("technologies")
+      ? {
+          technologies: stats.techs
+            ? {
+                distinct: stats.techs.distinct,
+                top: stats.techs.top.slice(0, 25),
+                categories: stats.techs.categories.map((c) => ({ name: c.name, sites: c.sites, pct: c.pct })),
+              }
+            : null,
+        }
+      : {}),
+    ...(has("structuredData") ? { structuredData: stats.jsonLd ?? null } : {}),
+    ...(has("blacklist") ? { blacklist: stats.blacklist ?? null } : {}),
+    ...(has("percentiles") ? { percentiles: stats.percentiles ?? null } : {}),
+    ...(has("media")
+      ? {
+          media: stats.media
+            ? {
+                sites: stats.media.sites,
+                assets: stats.media.assets,
+                sizeBytes: stats.media.sizeBytes,
+                byKind: stats.media.byKind.map((k) => ({
+                  kind: k.kind,
+                  sites: k.sites,
+                  pct: k.pct,
+                  assets: k.assets,
+                  sizeBytes: k.sizeBytes,
+                })),
+              }
+            : null,
+        }
+      : {}),
+  };
+}
+
+/** A scan's country figures: the headline of the same report over every place of its country. */
+async function countryFigures(scanId: string, locale: Locale) {
+  let response: Response;
+  try {
+    response = await dashboardFetch(`${DASHBOARD_API_URL}/scans/${encodeURIComponent(scanId)}/national-average`, {
+      ttl: SCAN_REVALIDATE_SECONDS,
+    });
+  } catch {
+    return { found: false as const, error: UNREACHABLE.error };
+  }
+  if (!response.ok) return { found: false as const, error: (await refusal(response)).error };
+  const data = (await response.json()) as NationalAverageResponse;
+  if (data.divisions === 0) {
+    return { found: false as const, note: "No finished scan of that country yet to average." };
+  }
+  return {
+    found: true as const,
+    countryCode: data.countryCode,
+    upToPeriod: data.upToPeriod,
+    scannerVersion: data.scannerVersion,
+    /** How many places the average covers, each by its latest finished scan on the same scanner version. */
+    divisions: data.divisions,
+    ...summarizeStats(data.stats, [], locale),
+  };
+}
+
+/**
+ * Where a scan's frozen report is archived, or `null` for a scan with no
+ * deposit (cite its dated page instead). The version DOI is the one to cite:
+ * the concept DOI groups every edition of the city.
+ */
+function archiveAnswer(archive: ScanArchive | null) {
+  if (!archive) return null;
+  return {
+    doi: archive.doi,
+    doiUrl: archive.doiUrl,
+    conceptDoi: archive.conceptDoi,
+    conceptDoiUrl: archive.conceptDoiUrl,
+    recordUrl: archive.recordUrl,
+    reportJsonUrl: archive.reportJsonUrl,
+    metricsCsvUrl: archive.metricsCsvUrl,
+    huggingFaceUrl: archive.huggingFaceUrl,
+    kaggleUrl: archive.kaggleUrl,
+    frozenAt: archive.frozenAt,
+  };
+}
+
+export async function getScan({
+  sections = [],
+  compareToCountry = false,
+  locale = "en",
+  ...selector
+}: ScanSelector & {
+  sections?: ScanSection[];
+  compareToCountry?: boolean;
+  locale?: Locale;
+}) {
+  const resolved = await resolveScanId(selector);
+  if ("answer" in resolved) return resolved.answer;
+  const { scanId } = resolved;
+  let response: Response;
+  try {
+    response = await dashboardFetch(`${DASHBOARD_API_URL}/scans/${encodeURIComponent(scanId)}`, {
+      ttl: SCAN_REVALIDATE_SECONDS,
+    });
+  } catch {
+    return UNREACHABLE;
+  }
+  if (!response.ok) return refusal(response);
+  const scan = (await response.json()) as ScanStateResponse;
+  const siblings = scan.status === "finished" ? await listScans(scan.division.id) : [];
+  const finished = Array.isArray(siblings) ? siblings.filter((s) => s.status === "finished") : [];
+  const archive = scanArchive(scan);
+  const { urls } = await siteInfo();
+  const meth = await content.get("methodology");
+  return {
+    ok: true as const,
+    scanId: scan.scanId,
+    slug: scanSlug(scan),
+    status: scan.status,
+    /** Figures of a scan that is not finished are provisional and still moving. */
+    final: scan.status === "finished",
+    division: scan.division,
+    period: scan.period,
+    scannerVersion: scanVersion(scan),
+    startedAt: scan.startedAt,
+    finishedAt: scan.finishedAt,
+    progress: { total: scan.total, done: scan.done, failed: scan.failed, remaining: scan.remaining },
+    ...summarizeStats(scan.stats, sections, locale),
+    ...(compareToCountry ? { country: await countryFigures(scan.scanId, locale) } : {}),
+    reportUrl: scan.status === "finished" ? urls.scanReport(reportPath(scan, finished), locale) : null,
+    archive: archiveAnswer(archive),
+    citation: methodologyCitation(meth, locale, {
+      place: scan.division.name,
+      period: scan.period,
+      scannerVersion: scanVersion(scan),
+      datasetDate: scan.fileCreatedAt ?? null,
+      reportUrl: scan.status === "finished" ? urls.scanReport(scanPath(scan), locale) : null,
+      doi: archive?.doi ?? null,
+    }),
+    next: compareToCountry
+      ? "sections adds more detail; find_scan lists this place's other scans."
+      : "compareToCountry adds the country's figures to compare against; sections adds more detail.",
+  };
+}
+
+/* ---------- get_ai_crawlability_score_rules ---------- */
+
+export async function getAiCrawlabilityScoreRules({ locale = "en" }: { locale?: Locale }, context?: ToolContext) {
+  const rules = await fetchAiCrawlabilityScoreRules(SCAN_REVALIDATE_SECONDS, dashboardSignal(context));
+  if (!rules) return UNREACHABLE;
+  const { urls } = await siteInfo();
+  return {
+    ok: true as const,
+    current: rules.current,
+    rulesets: rules.rulesets,
+    meaning: AI_CRAWLABILITY_SCORE_MEANING[locale],
+    methodUrl: urls.page("/state-of-the-web/ai-crawlability-score", locale),
+  };
+}
+
+/* ---------- get_scan_breakdown, rank_places, compare_places, get_trend ---------- */
+
+/** What every answer built on scan figures says about how to use them. */
+const figuresNote = (locale: Locale) =>
+  locale === "en"
+    ? "Measured on the home page of each working website listed on Overture Maps: a sample of business websites, not every business. get_methodology says what the figures do not measure."
+    : "Misurato sulla home di ogni sito funzionante indicato su Overture Maps: un campione di siti di aziende, non tutte le aziende. get_methodology dice cosa le cifre non misurano.";
+
+/** One figure of a report, in the unit its name says, or `null` when the report lacks it. AI Crawlability Score under today's rules when the report has them. */
+function metricOf(stats: ScanStats, metric: PlaceMetric): number | null {
+  const ai = stats.aiScore.currentScore ?? stats.aiScore;
+  const round = (n: number | null | undefined) => (n === null || n === undefined ? null : Math.round(n * 10) / 10);
+  switch (metric) {
+    case "aiScore":
+      return round(ai.average);
+    case "aiScoreMedian":
+      return round("median" in ai ? ai.median : stats.aiScore.median);
+    case "performance":
+      return round(stats.lighthouse.performance);
+    case "accessibility":
+      return round(stats.lighthouse.accessibility);
+    case "bestPractices":
+      return round(stats.lighthouse.bestPractices);
+    case "seo":
+      return round(stats.lighthouse.seo);
+    case "sitemapPct":
+      return round(stats.sitemap?.pct);
+    case "searchConsolePct":
+      return round(stats.searchConsole.verifiedPct);
+    case "canonicalPct":
+      return round(stats.pages.withCanonicalPct);
+    case "jsonLdPct":
+      return round(stats.pages.withJsonLdPct);
+    case "workingWebsitePct":
+      return stats.activities.total > 0 ? round((100 * stats.activities.withWorkingWebsite) / stats.activities.total) : null;
+  }
+}
+
+/** The finished scans of a place by name or id, newest first; or an answer when the place is unknown or ambiguous. */
+async function finishedScansOf(selector: {
+  place?: string;
+  divisionId?: string;
+}): Promise<{ answer: Record<string, unknown> & { ok: boolean } } | { scans: ScanWithStats[] }> {
+  const resolved = await resolveScanId(selector);
+  if ("answer" in resolved) return { answer: resolved.answer };
+  const listed = await listScans();
+  if (listed === "unreachable") return { answer: UNREACHABLE };
+  if (!Array.isArray(listed)) return { answer: await refusal(listed) };
+  const first = listed.find((scan) => scan.scanId === resolved.scanId);
+  const divisionId = first?.division.id;
+  const scans = listed
+    .filter((scan) => scan.status === "finished" && divisionId && scan.division.id === divisionId)
+    .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+  return { scans };
+}
+
+async function fetchScan(scanId: string): Promise<ScanStateResponse | ToolError> {
+  let response: Response;
+  try {
+    response = await dashboardFetch(`${DASHBOARD_API_URL}/scans/${encodeURIComponent(scanId)}`, {
+      ttl: SCAN_REVALIDATE_SECONDS,
+    });
+  } catch {
+    return UNREACHABLE;
+  }
+  if (!response.ok) return refusal(response);
+  return (await response.json()) as ScanStateResponse;
+}
+
+const CONTACT_BREAKDOWN_NOTE: Record<Locale, string> = {
+  en: "Counts cover every audited page of each site (up to 5), a site counted once. A null percentage or a null block means not measured (scans from before 21 October 2026, or no site measured), never zero: read the base (sitesChecked for channels, sitesMeasured for contacts and forms) before quoting a share. \"Shown\" means on screen or in a collapsed navigation menu. Forms are looked at, never submitted, and no phone number, email or handle is returned. These are not a contact score, and a share of sites missing a contact is not a share of businesses without a website.",
+  it: "I conteggi coprono ogni pagina analizzata di ogni sito (fino a 5), un sito contato una volta. Una percentuale null o un blocco null vuol dire non misurato (scansioni precedenti al 21 ottobre 2026, o nessun sito misurato), mai zero: leggi la base (sitesChecked per i canali, sitesMeasured per contatti e moduli) prima di citare una quota. \"Mostrato\" vuol dire visibile a schermo o in un menu di navigazione chiuso. I moduli vengono guardati, mai inviati, e non viene restituito nessun numero di telefono, email o profilo. Non sono un punteggio dei contatti, e una quota di siti senza un contatto non è una quota di imprese senza sito web.",
+};
+
+export async function getScanBreakdown({
+  kind,
+  minSites,
+  limit,
+  locale = "en",
+  ...selector
+}: ScanSelector & { kind: BreakdownKind; minSites?: number; limit?: number; locale?: Locale }) {
+  const resolved = await resolveScanId(selector);
+  if ("answer" in resolved) return resolved.answer;
+  const query = new URLSearchParams();
+  // The contact kinds are shares of a whole scan, not lists of small groups: keep every row unless asked.
+  const contactKind = kind === "channels" || kind === "contacts" || kind === "forms";
+  if (minSites ?? (contactKind ? 1 : undefined)) query.set("minSites", String(minSites ?? 1));
+  if (limit ?? (contactKind ? 100 : undefined)) query.set("limit", String(limit ?? 100));
+  let response: Response;
+  try {
+    response = await dashboardFetch(
+      `${DASHBOARD_API_URL}/scans/${encodeURIComponent(resolved.scanId)}/breakdown/${kind}${query.size ? `?${query}` : ""}`,
+      { ttl: SCAN_REVALIDATE_SECONDS },
+    );
+  } catch {
+    return UNREACHABLE;
+  }
+  if (!response.ok) return refusal(response);
+  const breakdown = (await response.json()) as Record<string, unknown>;
+  const scan = await fetchScan(resolved.scanId);
+  const { urls } = await siteInfo();
+  const meth = await content.get("methodology");
+  const meta =
+    "scanId" in scan
+      ? {
+          place: scan.division.name,
+          period: scan.period,
+          scannerVersion: scanVersion(scan),
+          dataset: { fileCreatedAt: scan.fileCreatedAt ?? null },
+        }
+      : null;
+  return {
+    ...breakdown,
+    ok: true as const,
+    ...(contactKind ? { measurement: CONTACT_BREAKDOWN_NOTE[locale] } : {}),
+    ...(meta ? { scan: meta } : {}),
+    note: figuresNote(locale),
+    citation: methodologyCitation(
+      meth,
+      locale,
+      meta
+        ? { place: meta.place, period: meta.period, scannerVersion: meta.scannerVersion, datasetDate: meta.dataset.fileCreatedAt, reportUrl: null }
+        : undefined,
+    ),
+    methodUrl: urls.page("/state-of-the-web/method", locale),
+  };
+}
+
+export async function rankPlaces({
+  metric = "aiScore",
+  country,
+  level,
+  scannerVersion,
+  minSites,
+  limit,
+  order,
+  locale = "en",
+}: {
+  metric?: PlaceMetric;
+  country?: string;
+  level?: string;
+  scannerVersion?: string;
+  minSites?: number;
+  limit?: number;
+  order?: "desc" | "asc";
+  locale?: Locale;
+}) {
+  const query = new URLSearchParams({ metric });
+  if (country) query.set("country", country);
+  if (level) query.set("level", level);
+  if (scannerVersion) query.set("scannerVersion", scannerVersion);
+  if (minSites) query.set("minSites", String(minSites));
+  if (limit) query.set("limit", String(limit));
+  if (order) query.set("order", order);
+  let response: Response;
+  try {
+    response = await dashboardFetch(`${DASHBOARD_API_URL}/rankings?${query}`, { ttl: SCAN_REVALIDATE_SECONDS });
+  } catch {
+    return UNREACHABLE;
+  }
+  if (!response.ok) return refusal(response);
+  const ranking = (await response.json()) as Record<string, unknown>;
+  const { urls } = await siteInfo();
+  const meth = await content.get("methodology");
+  return {
+    ...ranking,
+    ok: true as const,
+    note:
+      locale === "en"
+        ? "A ranking of measured business websites in an Overture Maps sample at one scanner version: not the quality of a place or of its businesses."
+        : "Una classifica di siti di aziende misurati in un campione di Overture Maps con una versione dello scanner: non la qualità di un luogo o delle sue aziende.",
+    citation: methodologyCitation(meth, locale),
+    methodUrl: urls.page("/state-of-the-web/method", locale),
+  };
+}
+
+const COMPARED: { metric: PlaceMetric; label: Record<Locale, string>; higherIsBetter: true }[] = [
+  { metric: "aiScore", label: { en: "AI Crawlability Score (today's rules)", it: "Punteggio di leggibilità AI (regole di oggi)" }, higherIsBetter: true },
+  { metric: "performance", label: { en: "Lighthouse performance", it: "Prestazioni Lighthouse" }, higherIsBetter: true },
+  { metric: "accessibility", label: { en: "Lighthouse accessibility", it: "Accessibilità Lighthouse" }, higherIsBetter: true },
+  { metric: "bestPractices", label: { en: "Lighthouse best practices", it: "Buone pratiche Lighthouse" }, higherIsBetter: true },
+  { metric: "seo", label: { en: "Lighthouse SEO", it: "SEO Lighthouse" }, higherIsBetter: true },
+  { metric: "sitemapPct", label: { en: "Sites with a sitemap (%)", it: "Siti con sitemap (%)" }, higherIsBetter: true },
+  { metric: "searchConsolePct", label: { en: "Sites verified on Search Console (%)", it: "Siti verificati su Search Console (%)" }, higherIsBetter: true },
+  { metric: "canonicalPct", label: { en: "Pages with a canonical (%)", it: "Pagine con canonical (%)" }, higherIsBetter: true },
+  { metric: "jsonLdPct", label: { en: "Pages with structured data (%)", it: "Pagine con dati strutturati (%)" }, higherIsBetter: true },
+  { metric: "workingWebsitePct", label: { en: "Businesses with a working website (%)", it: "Attività con un sito funzionante (%)" }, higherIsBetter: true },
+];
+
+export async function comparePlaces({
+  placeA,
+  placeB,
+  scannerVersion,
+  locale = "en",
+}: {
+  placeA: string;
+  placeB: string;
+  scannerVersion?: string;
+  locale?: Locale;
+}) {
+  const a = await finishedScansOf({ place: placeA });
+  if ("answer" in a) return a.answer;
+  const b = await finishedScansOf({ place: placeB });
+  if ("answer" in b) return b.answer;
+  if (a.scans.length === 0 || b.scans.length === 0) {
+    return { ok: true as const, found: false, next: "A place needs a finished scan: find_scan says which places have one." };
+  }
+  const versionsB = new Set(b.scans.map((s) => scanVersion(s)));
+  const common = (scannerVersion ? [scannerVersion] : a.scans.map((s) => scanVersion(s))).find(
+    (v): v is string => v !== null && versionsB.has(v) && a.scans.some((s) => scanVersion(s) === v),
+  );
+  if (!common) {
+    return {
+      ok: true as const,
+      comparable: false,
+      reason:
+        locale === "en"
+          ? "The two places have no finished scan in common on one scanner version, and figures from different versions do not compare."
+          : "I due luoghi non hanno un'analisi conclusa con la stessa versione dello scanner, e le cifre di versioni diverse non si confrontano.",
+      placeA: { place: placeA, scannerVersions: [...new Set(a.scans.map((s) => scanVersion(s)))] },
+      placeB: { place: placeB, scannerVersions: [...versionsB] },
+    };
+  }
+  const scanA = a.scans.find((s) => scanVersion(s) === common)!;
+  const scanB = b.scans.find((s) => scanVersion(s) === common)!;
+  const rows = COMPARED.map(({ metric, label }) => {
+    const va = metricOf(scanA.stats, metric);
+    const vb = metricOf(scanB.stats, metric);
+    const base = Math.max(Math.abs(va ?? 0), Math.abs(vb ?? 0));
+    const better =
+      va === null || vb === null ? null : base === 0 || Math.abs(va - vb) / base <= COMPARISON_TOLERANCE ? "inLine" : va > vb ? "a" : "b";
+    return {
+      metric,
+      label: label[locale],
+      a: va,
+      b: vb,
+      difference: va === null || vb === null ? null : Math.round((va - vb) * 10) / 10,
+      better,
+    };
+  });
+  const nameA = scanA.division.name;
+  const nameB = scanB.division.name;
+  const wins = (who: "a" | "b") => rows.filter((r) => r.better === who).map((r) => r.label);
+  const winsA = wins("a");
+  const winsB = wins("b");
+  const sentence = (name: string, list: string[]) =>
+    list.length === 0 ? null : locale === "en" ? `${name} is ahead on ${list.join(", ")}.` : `${name} è avanti su ${list.join(", ")}.`;
+  const verdict =
+    [sentence(nameA, winsA), sentence(nameB, winsB)].filter(Boolean).join(" ") ||
+    (locale === "en" ? "The two places are in line on every figure." : "I due luoghi sono in linea su ogni cifra.");
+  const { urls } = await siteInfo();
+  const meth = await content.get("methodology");
+  const reportA = urls.scanReport(reportPath(scanA, a.scans), locale);
+  const reportB = urls.scanReport(reportPath(scanB, b.scans), locale);
+  return {
+    ok: true as const,
+    comparable: true,
+    scannerVersion: common,
+    placeA: { place: nameA, scanId: scanA.scanId, period: scanA.period, workingSites: scanA.stats.sites.working, reportUrl: reportA },
+    placeB: { place: nameB, scanId: scanB.scanId, period: scanB.period, workingSites: scanB.stats.sites.working, reportUrl: reportB },
+    toleranceNote:
+      locale === "en"
+        ? `A difference within ${COMPARISON_TOLERANCE * 100}% counts as in line.`
+        : `Una differenza entro il ${COMPARISON_TOLERANCE * 100}% è in linea.`,
+    rows,
+    verdict,
+    note: figuresNote(locale),
+    citation: methodologyCitation(meth, locale),
+    methodUrl: urls.page("/state-of-the-web/method", locale),
+  };
+}
+
+export async function getTrend({
+  place,
+  divisionId,
+  metric = "aiScore",
+  locale = "en",
+}: {
+  place?: string;
+  divisionId?: string;
+  metric?: PlaceMetric;
+  locale?: Locale;
+}) {
+  const found = await finishedScansOf({ place, divisionId });
+  if ("answer" in found) return found.answer;
+  if (found.scans.length === 0) return { ok: true as const, found: false, next: "No finished scan: find_scan lists the scans a place has." };
+  const byVersion = new Map<string, typeof found.scans>();
+  for (const scan of found.scans) {
+    const key = scanVersion(scan) ?? "none";
+    (byVersion.get(key) ?? byVersion.set(key, []).get(key)!).push(scan);
+  }
+  const series = [...byVersion.entries()].map(([version, scans]) => ({
+    scannerVersion: version === "none" ? null : version,
+    points: scans
+      .sort((x, y) => Date.parse(x.startedAt) - Date.parse(y.startedAt))
+      .map((scan) => ({
+        period: scan.period,
+        scanId: scan.scanId,
+        value: metricOf(scan.stats, metric),
+        workingSites: scan.stats.sites.working,
+      })),
+  }));
+  const trend = series.find((entry) => entry.points.length > 1);
+  const { urls } = await siteInfo();
+  const meth = await content.get("methodology");
+  return {
+    ok: true as const,
+    place: found.scans[0].division.name,
+    metric,
+    series,
+    note:
+      locale === "en"
+        ? trend
+          ? "Compare points only within one series: a change of scanner version changes the instrument, not the place."
+          : "Each scanner version has a single scan, so there is no trend to read yet: scans of different versions do not compare."
+        : trend
+          ? "Confronta i punti solo dentro una serie: un cambio di versione dello scanner cambia lo strumento, non il luogo."
+          : "Ogni versione dello scanner ha una sola analisi, quindi non c'è ancora un andamento da leggere: analisi di versioni diverse non si confrontano.",
+    citation: methodologyCitation(meth, locale),
+    methodUrl: urls.page("/state-of-the-web/method", locale),
+  };
+}
+
+/* ---------- get_methodology ---------- */
+
+/**
+ * The methodology document of a topic (`lib/methodology.ts`, built from the
+ * pages' own content modules), with the attribution and a citation line. With
+ * a place, the city's latest finished scan adds the facts the methodology
+ * leaves to each scan: the Overture dataset date, the scanner and rules
+ * versions, the share of sites that failed and the AI Crawlability Score's statistics.
+ */
+export async function getMethodology({
+  topic = "overview",
+  place,
+  divisionId,
+  locale = "en",
+}: {
+  topic?: MethodologyTopic;
+  place?: string;
+  divisionId?: string;
+  locale?: Locale;
+}) {
+  const meth = await content.get("methodology");
+  const doc = methodologyDoc(meth, topic, locale);
+  const base = {
+    ok: true as const,
+    topic,
+    title: doc.title,
+    pageUrl: doc.pageUrl,
+    markdownUrl: doc.markdownUrl,
+    sections: doc.sections,
+    ...(topic === "layers" ? { layers: methodologyLayers(meth, locale) } : {}),
+    ...methodologyAttribution(meth, locale),
+    notAStandard:
+      locale === "en"
+        ? "The AI Crawlability Score is NFW Web Studio's own measure, not an industry standard: it is not comparable with outside tools, and two figures compare only on the same scanner version and AI Crawlability Score rules."
+        : "Il punteggio di leggibilità AI è una misura di NFW Web Studio, non uno standard di mercato: non è confrontabile con strumenti esterni, e due cifre si confrontano solo con lo stesso scanner e le stesse regole.",
+    openData: {
+      description:
+        locale === "en"
+          ? "Every frozen city report is archived on Zenodo (a DOI per scan), mirrored on Hugging Face (one folder per scan) and published as one dataset on Kaggle. get_scan returns a scan's own archive."
+          : "Ogni report di città congelato è archiviato su Zenodo (un DOI per analisi), replicato su Hugging Face (una cartella per analisi) e pubblicato come un unico dataset su Kaggle. get_scan restituisce l'archivio di ogni analisi.",
+      zenodoCommunity: ZENODO_COMMUNITY_URL,
+      huggingFace: HUGGING_FACE_DATASET_URL,
+      kaggle: KAGGLE_DATASET_URL,
+    },
+    resources: ["nfw://methodology", "nfw://methodology/data-source", "nfw://methodology/layers", "nfw://methodology/ai-crawlability-score", "nfw://methodology/limits"],
+  };
+  if (!place?.trim() && !divisionId) return { ...base, citation: methodologyCitation(meth, locale) };
+
+  const resolved = await resolveScanId({ place, divisionId });
+  if ("answer" in resolved) return { ...base, citation: methodologyCitation(meth, locale), scan: resolved.answer };
+  let response: Response;
+  try {
+    response = await dashboardFetch(`${DASHBOARD_API_URL}/scans/${encodeURIComponent(resolved.scanId)}`, {
+      ttl: SCAN_REVALIDATE_SECONDS,
+    });
+  } catch {
+    return UNREACHABLE;
+  }
+  if (!response.ok) return refusal(response);
+  const scan = (await response.json()) as ScanStateResponse;
+  const siblings = scan.status === "finished" ? await listScans(scan.division.id) : [];
+  const finished = Array.isArray(siblings) ? siblings.filter((s) => s.status === "finished") : [];
+  const { urls } = await siteInfo();
+  const reportUrl = scan.status === "finished" ? urls.scanReport(reportPath(scan, finished), locale) : null;
+  const { stats } = scan;
+  const ai = stats.aiScore;
+  const audited = stats.sites.audited;
+  const failed = Math.max(0, audited - stats.sites.working);
+  return {
+    ...base,
+    citation: methodologyCitation(meth, locale, {
+      place: scan.division.name,
+      period: scan.period,
+      scannerVersion: scanVersion(scan),
+      datasetDate: scan.fileCreatedAt ?? null,
+      reportUrl: scan.status === "finished" ? urls.scanReport(scanPath(scan), locale) : null,
+      doi: scanArchive(scan)?.doi ?? null,
+    }),
+    scan: {
+      scanId: scan.scanId,
+      final: scan.status === "finished",
+      division: scan.division,
+      period: scan.period,
+      scannerVersion: scanVersion(scan),
+      /** The Overture places export the scan was built from, and when it was registered. */
+      dataset: { fileId: scan.fileId ?? null, fileCreatedAt: scan.fileCreatedAt ?? null },
+      businesses: {
+        total: stats.activities.total,
+        withWebsite: stats.activities.withWebsite,
+        withWorkingWebsite: stats.activities.withWorkingWebsite,
+      },
+      sites: {
+        audited,
+        working: stats.sites.working,
+        failed,
+        /** Failed sites as a share of audited sites, in percent: computed from this scan, not a constant. */
+        failedPct: audited > 0 ? Math.round((failed / audited) * 1000) / 10 : null,
+      },
+      aiScore: {
+        rulesVersion: ai.rulesVersion ?? null,
+        sites: ai.sites,
+        average: ai.average,
+        median: ai.median ?? null,
+        /** Per point: its weight, the sites it was judged on and their mean result (0 to 100). */
+        checks: ai.checks,
+        today: ai.currentScore ?? null,
+        spread: stats.percentiles?.aiScore ?? null,
+      },
+      reportUrl,
+    },
+  };
+}
+
+/* ---------- request_quote ---------- */
+
+export async function requestQuote({
+  name,
+  email,
+  message,
+  service,
+  locale = "en",
+  consent,
+  consentText,
+}: {
+  name?: string;
+  email?: string;
+  message?: string;
+  service?: string;
+  locale?: Locale;
+  consent?: boolean;
+  consentText?: string;
+}) {
+  const contact = await content.get("contact");
+  const sentence = contact.consentSentence[locale];
+  // Nothing is validated or stored until the person has agreed.
+  if (consent !== true || (consentText ?? "").trim() !== sentence) {
+    return {
+      ok: false as const,
+      consentRequired: true as const,
+      error:
+        consent === true
+          ? "consentText is not the exact consent sentence, so nothing was stored."
+          : "The person has not consented yet, so nothing was stored.",
+      privacyPolicyUrl: contact.privacyPolicyUrl[locale],
+      consentText: sentence,
+      instruction:
+        "Show the person the privacy policy link and the consent sentence, and ask whether they agree. Only after they have said yes, and you have their name, email and message from them, call request_quote again with those details, consent: true and consentText set to the sentence above, unchanged. Do not infer consent.",
+    };
+  }
+
+  const cleaned = cleanLead({ name, email, service, priority: "", message }, contact.limits);
+  if (!cleaned.ok) {
+    return {
+      ok: false as const,
+      error:
+        cleaned.error === "invalid_email"
+          ? "The email address is not valid. Ask the person for it again."
+          : "Name, email and message are all required. Ask the person for what is missing.",
+    };
+  }
+
+  // The caps (one per email, 20 in all, per hour) are the backend's: it counts
+  // and inserts in one transaction, so two requests cannot both pass.
+  const stored = await insertLead(cleaned.lead, "mcp");
+  if (!stored.ok && stored.rateLimited) {
+    return {
+      ok: false as const,
+      status: 429,
+      error:
+        stored.scope === "email"
+          ? "A request from this email was already received in the last hour."
+          : "Too many requests came in through assistants in the last hour. Try again later or use the contact page.",
+      retryAfterSeconds: stored.retryAfterSeconds,
+    };
+  }
+  if (!stored.ok) {
+    return { ok: false as const, status: 503, error: "The request could not be stored right now. Try again later." };
+  }
+  await pingLead("mcp");
+  return {
+    ok: true as const,
+    message:
+      locale === "it"
+        ? "Richiesta ricevuta: NFW Web Studio risponderà via email entro 24 ore."
+        : "Request received: NFW Web Studio will reply by email within 24 hours.",
+  };
+}

@@ -1,0 +1,536 @@
+{
+  "ok": true,
+  "requestId": "26edb29a-a909-45e7-8de1-145a23fda336",
+  "slug": "www.nfw.run-18-11-2026-07-51-28",
+  "status": "succeeded",
+  "website": "https://www.nfw.run",
+  "scanType": "public",
+  "requestedAt": "2026-11-18T06:51:28.508Z",
+  "startedAt": "2026-11-18T06:51:28.590Z",
+  "finishedAt": "2026-11-18T06:53:39.016Z",
+  "queue": null,
+  "estimatedResultSeconds": null,
+  "estimatedResultAt": null,
+  "scannerVersion": "1.2.1",
+  "result": {
+    "ok": true,
+    "url": "https://www.nfw.run",
+    "error": null,
+    "pages": [
+      {
+        "url": "https://www.nfw.run",
+        "forms": [],
+        "title": "Web agency a Verona: siti web, app e SEO | NFW Web Studio",
+        "errors": null,
+        "contacts": [],
+        "hasJsonLd": true,
+        "hasOgTags": true,
+        "inSitemap": true,
+        "isSoft404": false,
+        "httpStatus": 200,
+        "lighthouse": {
+          "cls": 0,
+          "runs": [
+            {
+              "ok": true,
+              "metrics": {
+                "cls": 0,
+                "fcpMs": 3463,
+                "lcpMs": 4669,
+                "tbtMs": 0,
+                "ttfbMs": 192,
+                "bpScore": 96,
+                "seoScore": 100,
+                "stealPct": 0,
+                "longTasks": [
+                  {
+                    "start_ms": 1680,
+                    "duration_ms": 184
+                  }
+                ],
+                "runtimeError": null,
+                "speedIndexMs": 4838,
+                "totalJsBytes": 36444,
+                "benchmarkIndex": 2658,
+                "performanceScore": 73,
+                "lighthouseVersion": "13.5.0",
+                "accessibilityScore": 94,
+                "cpuSlowdownMultiplier": 1.92
+              },
+              "starved": null
+            },
+            {
+              "ok": true,
+              "metrics": {
+                "cls": 0,
+                "fcpMs": 2509,
+                "lcpMs": 4001,
+                "tbtMs": 0,
+                "ttfbMs": 387,
+                "bpScore": 100,
+                "seoScore": 100,
+                "stealPct": 0,
+                "longTasks": [
+                  {
+                    "start_ms": 1355,
+                    "duration_ms": 183
+                  }
+                ],
+                "runtimeError": null,
+                "speedIndexMs": 2509,
+                "totalJsBytes": 36416,
+                "benchmarkIndex": 2483,
+                "performanceScore": 84,
+                "lighthouseVersion": "13.5.0",
+                "accessibilityScore": 94,
+                "cpuSlowdownMultiplier": 1.92
+              },
+              "starved": "benchmark index 2483 under 85% of this machine's normal 2978"
+            },
+            {
+              "ok": true,
+              "metrics": {
+                "cls": 0,
+                "fcpMs": 2418,
+                "lcpMs": 4006,
+                "tbtMs": 0,
+                "ttfbMs": 389,
+                "bpScore": 100,
+                "seoScore": 100,
+                "stealPct": 0,
+                "longTasks": [
+                  {
+                    "start_ms": 1345,
+                    "duration_ms": 150
+                  }
+                ],
+                "runtimeError": null,
+                "speedIndexMs": 2418,
+                "totalJsBytes": 36424,
+                "benchmarkIndex": 2819,
+                "performanceScore": 84,
+                "lighthouseVersion": "13.5.0",
+                "accessibilityScore": 94,
+                "cpuSlowdownMultiplier": 1.92
+              },
+              "starved": null
+            },
+            {
+              "ok": true,
+              "metrics": {
+                "cls": 0,
+                "fcpMs": 3460,
+                "lcpMs": 4658,
+                "tbtMs": 0,
+                "ttfbMs": 188,
+                "bpScore": 100,
+                "seoScore": 100,
+                "stealPct": 0,
+                "longTasks": [
+                  {
+                    "start_ms": 1675,
+                    "duration_ms": 261
+                  }
+                ],
+                "runtimeError": null,
+                "speedIndexMs": 6259,
+                "totalJsBytes": 36454,
+                "benchmarkIndex": 2596,
+                "performanceScore": 71,
+                "lighthouseVersion": "13.5.0",
+                "accessibilityScore": 94,
+                "cpuSlowdownMultiplier": 1.92
+              },
+              "starved": null
+            },
+            {
+              "ok": true,
+              "metrics": {
+                "cls": 0,
+                "fcpMs": 2577,
+                "lcpMs": 4750,
+                "tbtMs": 0,
+                "ttfbMs": 378,
+                "bpScore": 100,
+                "seoScore": 100,
+                "stealPct": 0,
+                "longTasks": [
+                  {
+                    "start_ms": 1357,
+                    "duration_ms": 203
+                  },
+                  {
+                    "start_ms": 1278,
+                    "duration_ms": 79
+                  }
+                ],
+                "runtimeError": null,
+                "speedIndexMs": 2577,
+                "totalJsBytes": 36461,
+                "benchmarkIndex": 2769,
+                "performanceScore": 79,
+                "lighthouseVersion": "13.5.0",
+                "accessibilityScore": 94,
+                "cpuSlowdownMultiplier": 1.92
+              },
+              "starved": null
+            },
+            {
+              "ok": true,
+              "metrics": {
+                "cls": 0,
+                "fcpMs": 2461,
+                "lcpMs": 3991,
+                "tbtMs": 0,
+                "ttfbMs": 378,
+                "bpScore": 100,
+                "seoScore": 100,
+                "stealPct": 0,
+                "longTasks": [
+                  {
+                    "start_ms": 1359,
+                    "duration_ms": 188
+                  }
+                ],
+                "runtimeError": null,
+                "speedIndexMs": 2461,
+                "totalJsBytes": 36461,
+                "benchmarkIndex": 2672,
+                "performanceScore": 84,
+                "lighthouseVersion": "13.5.0",
+                "accessibilityScore": 94,
+                "cpuSlowdownMultiplier": 1.92
+              },
+              "starved": null
+            }
+          ],
+          "fcpMs": 2577,
+          "lcpMs": 4750,
+          "tbtMs": 0,
+          "ttfbMs": 378,
+          "bpScore": 100,
+          "degraded": false,
+          "runCount": 6,
+          "seoScore": 100,
+          "stealPct": 0,
+          "longTasks": [
+            {
+              "start_ms": 1357,
+              "duration_ms": 203
+            },
+            {
+              "start_ms": 1278,
+              "duration_ms": 79
+            }
+          ],
+          "totalRuns": 6,
+          "healthyRuns": 5,
+          "runtimeError": null,
+          "speedIndexMs": 2577,
+          "totalJsBytes": 36461,
+          "calibrationId": "ef8c1cc9-ae0d-412e-bea6-9c7fb3a97bdd",
+          "benchmarkIndex": 2769,
+          "performanceScore": 79,
+          "lighthouseVersion": "13.5.0",
+          "accessibilityScore": 94,
+          "cpuSlowdownMultiplier": 1.92
+        },
+        "mediaCount": 19,
+        "hasHeadings": true,
+        "hasCanonical": true,
+        "technologies": [
+          {
+            "name": "Next.js",
+            "categories": [
+              "Web frameworks",
+              "JavaScript frameworks"
+            ]
+          },
+          {
+            "name": "Priority Hints",
+            "categories": [
+              "Performance"
+            ]
+          },
+          {
+            "name": "PostHog",
+            "categories": [
+              "Analytics"
+            ]
+          },
+          {
+            "name": "Open Graph",
+            "categories": [
+              "Miscellaneous"
+            ]
+          },
+          {
+            "name": "HTTP/3",
+            "categories": [
+              "Miscellaneous"
+            ]
+          }
+        ],
+        "depthFromHome": 0,
+        "metaRobotsIndex": null,
+        "securityHeaders": {
+          "xFrameOptions": false,
+          "referrerPolicy": false,
+          "permissionsPolicy": false,
+          "xContentTypeOptions": false,
+          "contentSecurityPolicy": false,
+          "strictTransportSecurity": true
+        },
+        "detectedLanguage": "zh",
+        "renderingStrategy": "SSR",
+        "hasMetaDescription": true,
+        "keywordDensityIssueCount": 0
+      }
+    ],
+    "header": {
+      "ard": {
+        "url": null,
+        "found": false,
+        "valid": false,
+        "errors": [],
+        "source": null,
+        "warnings": []
+      },
+      "notes": null,
+      "ipAddress": "216.150.1.129",
+      "hasLlmsTxt": false,
+      "cdnProvider": null,
+      "httpVersion": "http/3",
+      "hasRobotsTxt": true,
+      "httpsEnabled": true,
+      "hasSitemapXml": true,
+      "hasArdManifest": false,
+      "pingSuccessful": true,
+      "robotsAllowsAi": true,
+      "tlsCertificate": {
+        "issuer": "C=US, O=Let's Encrypt, CN=YR1",
+        "subject": "CN=www.nfw.run",
+        "valid_to": "Feb  7 08:17:01 2027 GMT",
+        "verify_ok": true,
+        "valid_from": "Nov  9 08:17:02 2026 GMT",
+        "subject_alt_names": "DNS:www.nfw.run",
+        "fingerprint_sha256": "61:31:92:30:15:45:FE:D0:6B:69:0D:38:86:55:06:D2:A5:6B:AE:FF:D5:FC:AF:00:A9:F8:ED:35:E3:F3:1A:77"
+      },
+      "ipSharedWithSpam": false,
+      "wwwCanonicalHost": "www.nfw.run",
+      "httpToHttpsStatus": 301,
+      "ipReputationReport": {
+        "bl.spamcop.net": {
+          "listed": false
+        },
+        "zen.spamhaus.org": {
+          "listed": false
+        },
+        "b.barracudacentral.org": {
+          "listed": false
+        }
+      },
+      "wwwRedirectConsistent": true
+    },
+    "endedAt": "2026-11-18T06:53:39.014Z",
+    "scanType": "public",
+    "startedAt": "2026-11-18T06:51:28.666Z",
+    "completion": {
+      "emailMx": null,
+      "contactPageUrl": null,
+      "consentPlatform": null,
+      "totalUrlsCrawled": 1,
+      "analyticsProviders": null,
+      "contactPageChecked": null,
+      "crawlEfficiencyPct": 100,
+      "validIndexableCrawled": 1,
+      "googleSearchConsoleVerified": false
+    },
+    "totalPages": 1,
+    "aiScore": {
+      "legacyScore": {
+        "rulesVersion": "2.0.0",
+        "score": 85,
+        "checks": {
+          "serverRendered": 1,
+          "llmsTxt": 0,
+          "robotsAllowsAi": 1,
+          "structuredData": 1,
+          "sitemap": 1,
+          "title": 1,
+          "metaDescription": 1,
+          "canonical": 1,
+          "https": 1,
+          "lighthouseSeo": 1,
+          "ardManifest": 0
+        },
+        "notMeasured": []
+      },
+      "currentScore": {
+        "rulesVersion": "2.0.0",
+        "score": 85,
+        "checks": {
+          "serverRendered": 1,
+          "llmsTxt": 0,
+          "robotsAllowsAi": 1,
+          "structuredData": 1,
+          "sitemap": 1,
+          "title": 1,
+          "metaDescription": 1,
+          "canonical": 1,
+          "https": 1,
+          "lighthouseSeo": 1,
+          "ardManifest": 0
+        },
+        "notMeasured": []
+      }
+    },
+    "php2shellMightBeAffected": false
+  },
+  "error": null,
+  "pollAfterMs": 2000,
+  "history": [
+    {
+      "requestId": "26edb29a-a909-45e7-8de1-145a23fda336",
+      "slug": "www.nfw.run-18-11-2026-07-51-28",
+      "requestedAt": "2026-11-18T06:51:28.508Z",
+      "status": "succeeded",
+      "scannerVersion": "1.2.1"
+    }
+  ],
+  "hidden": false,
+  "visibility": "public",
+  "toolReports": {
+    "source": "rebuilt",
+    "checks": {
+      "blacklist": {
+        "status": "ready",
+        "report": {
+          "ip": "216.150.1.129",
+          "ipSharedWithSpam": false,
+          "note": null,
+          "lists": [
+            {
+              "list": "b.barracudacentral.org",
+              "listed": false,
+              "note": null,
+              "error": null
+            },
+            {
+              "list": "bl.spamcop.net",
+              "listed": false,
+              "note": null,
+              "error": null
+            },
+            {
+              "list": "zen.spamhaus.org",
+              "listed": false,
+              "note": null,
+              "error": null
+            }
+          ],
+          "nsfw": {
+            "flagged": false
+          }
+        }
+      },
+      "llms-txt": {
+        "status": "not_recorded",
+        "report": null
+      },
+      "ssl": {
+        "status": "ready",
+        "report": {
+          "httpsEnabled": true,
+          "httpToHttpsStatus": 301,
+          "httpToHttpsVerdict": "permanent",
+          "wwwCanonicalHost": "www.nfw.run",
+          "wwwRedirectConsistent": true,
+          "httpVersion": "http/3",
+          "certificate": {
+            "subject": "CN=www.nfw.run",
+            "issuer": "C=US, O=Let's Encrypt, CN=YR1",
+            "validFrom": "2026-11-09T08:17:02.000Z",
+            "validTo": "2027-02-07T08:17:01.000Z",
+            "daysToExpiry": 81,
+            "expired": false,
+            "notYetValid": false,
+            "verifyOk": true,
+            "hostnameCovered": true,
+            "alternativeNames": [
+              "www.nfw.run"
+            ]
+          }
+        }
+      },
+      "redirect": {
+        "status": "not_recorded",
+        "report": null
+      },
+      "robots-sitemap": {
+        "status": "not_recorded",
+        "report": null
+      },
+      "schema": {
+        "status": "not_recorded",
+        "report": null
+      },
+      "meta-tags": {
+        "status": "not_recorded",
+        "report": null
+      },
+      "techs": {
+        "status": "ready",
+        "report": {
+          "technologies": [
+            {
+              "name": "Next.js",
+              "categories": [
+                "Web servers",
+                "Reverse proxies"
+              ]
+            },
+            {
+              "name": "Priority Hints",
+              "categories": [
+                "Performance"
+              ]
+            },
+            {
+              "name": "PostHog",
+              "categories": [
+                "Analytics"
+              ]
+            },
+            {
+              "name": "Open Graph",
+              "categories": [
+                "Miscellaneous"
+              ]
+            },
+            {
+              "name": "HTTP/3",
+              "categories": [
+                "Miscellaneous"
+              ]
+            }
+          ]
+        }
+      },
+      "speed": {
+        "status": "ready",
+        "report": {
+          "available": true,
+          "performanceScore": 79,
+          "lcpMs": 4750,
+          "tbtMs": 0,
+          "cls": 0,
+          "fcpMs": 2577,
+          "speedIndexMs": 2577,
+          "ttfbMs": 378,
+          "error": null
+        }
+      }
+    }
+  }
+}

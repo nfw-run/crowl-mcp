@@ -1,0 +1,56 @@
+{
+  "name": "crowl-mcp",
+  "version": "1.13.2",
+  "description": "The MCP server of Crowl, by NFW Web Studio: its free website audit and the State of the Web data, as tools for AI assistants.",
+  "private": true,
+  "license": "MIT",
+  "author": "NFW Web Studio (https://www.nfw.run)",
+  "homepage": "https://github.com/nfw-run/crowl-mcp#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nfw-run/crowl-mcp.git"
+  },
+  "bugs": {
+    "url": "https://www.nfw.run/account/support"
+  },
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "seo",
+    "seo-audit",
+    "website-audit",
+    "lighthouse",
+    "core-web-vitals",
+    "llms-txt",
+    "ai-crawlability",
+    "structured-data",
+    "state-of-the-web"
+  ],
+  "type": "module",
+  "engines": {
+    "node": "^20.20.0 || >=22.22.0"
+  },
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/main.js",
+    "dev": "tsx watch src/main.ts",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.build.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "fixtures:content": "node scripts/fetch-content-fixtures.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@posthog/mcp": "1.8.2",
+    "posthog-node": "6.2.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "tsx": "^4",
+    "typescript": "^5",
+    "vitest": "^4.1.9"
+  }
+}

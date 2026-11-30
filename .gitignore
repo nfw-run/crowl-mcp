@@ -1,0 +1,11 @@
+node_modules
+dist
+.env
+.env.*
+!.env.example
+coverage
+*.log
+logs
+.claude/
+# The owner's own deployment notes: kept on disk, not published.
+deploy/README.md

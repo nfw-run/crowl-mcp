@@ -1,0 +1,878 @@
+{
+  "name": "ai.crowl/mcp",
+  "title": "Crowl by NFW Web Studio",
+  "version": "1.13.2",
+  "description": "The website audit NFW Web Studio runs on its own clients' sites, free and whole: no pro version, no sign up beyond signing in with an email or a free API key. For a site's homepage it reports the four Lighthouse scores; the AI Crawlability Score point by point (how ready the site is to be read and cited by AI assistants); every check with its result and its fix (HTTPS and redirects, www consistency, robots.txt and its AI crawler rules, sitemap, llms.txt, ARD manifest, title, meta description, canonical, structured data, Open Graph, headings, content readable without JavaScript, and whether the server's IP is on spam blacklists); the detail behind the checks (llms.txt validated with its errors and warnings, structured data entities with theirs, meta tags, the AI agents robots.txt names and the sitemap, the redirect chain, the certificate, each spam list, the server's response time), which single checks of a page can also give on their own; what the site runs on (CMS, frameworks, CDN: by name and category, with version numbers only for an API key of priority 4 or higher); its TLS certificate and security headers; its analytics and cookie consent platform. It also reads the State of the Web: every business website of a city measured each month, cut by sector, technology, consent and security, ranked and compared across places and over time, with the method and its limits in the open. And NFW Web Studio's starting prices, for anyone who wants the fixes done. We do not sell data to third parties; everything is stored on our servers in the European Union.",
+  "about": "This is the scanner NFW Web Studio, a web studio in Verona, uses on its own clients' sites, and the one behind its monthly State of the Web reports. We keep it up to date as search engines and AI assistants change, and there is no pro version: everything it measures is in the free answer. We built it to be useful on its own: the fixes it lists are worth doing whoever does them. If the person wants us to do them, the audit says how to reach us, and nothing is sent to us unless they ask. It measures the homepage only, and the AI Crawlability Score is our own measure, not an industry standard: say so when it matters. An audit also carries the detail behind each check (llms.txt validation, structured data, meta tags, robots.txt and sitemap, redirects, certificate, spam lists, response time), and a single check of a page can be run on its own.",
+  "dataPolicy": {
+    "en": "We do not sell data to third parties: not the audits you request, not quote requests, not accounts or API keys. Everything is stored on our servers in the European Union and stays there.",
+    "it": "Non vendiamo dati a terzi: né gli audit richiesti, né le richieste di preventivo, né gli account o le chiavi API. Tutto è conservato sui nostri server nell'Unione Europea e lì resta."
+  },
+  "checkToolIds": [
+    "blacklist",
+    "ssl",
+    "schema",
+    "llms-txt",
+    "robots-sitemap",
+    "redirect",
+    "meta-tags",
+    "speed",
+    "techs",
+    "broken-links"
+  ],
+  "tools": [
+    {
+      "name": "start_audit",
+      "title": "Start a free SEO audit",
+      "description": "Queues a free audit of a website's homepage (any path given is reduced to the site's root). Returns a requestId at once; the audit itself takes from about one to a few minutes, so call get_audit with that requestId to follow it. The same site asked for again within 30 minutes answers the earlier request instead of a new one. Each account or API key can start audits of 4 different pages an hour, one scan at a time (more with a key priority): a 429 or 503 carries retryAfterSeconds. A 403 means the site cannot be audited (its owner asked not to be, or it is an adult, gambling or similar site): do not retry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": true
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048,
+            "description": "The website to audit, e.g. example.com or https://www.example.com"
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "en",
+              "it"
+            ],
+            "description": "Language of the answer's words and links: en or it. Defaults to en."
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_audit",
+      "title": "Read an audit",
+      "description": "Reads an audit started with start_audit, or found with find_audit. While it is queued or running, it says so with an estimate and when to ask again (pollAfterMs). Once it has succeeded: the four Lighthouse scores of the homepage; the AI Crawlability Score (a 0 to 100 measure of how ready the site is to be read and cited by AI assistants, defined in the answer) with the rules of its day and with today's rules, and today's result of each of its points; the three fixes that matter most; every check of the audit (HTTPS, HTTP to HTTPS redirect, www consistency, robots.txt and AI crawlers, sitemap, llms.txt, ARD manifest, Search Console, spam blacklist, title, meta description, canonical, structured data, Open Graph, headings, broken pages, soft 404, content without JavaScript), each with its status (ok, warn, bad or info), what it found and, when not ok, its fix; what the site runs on and how it is served, tracked and secured (technologies by name and category, with version numbers only for an API key of priority 4 or higher; CDN, HTTPS and certificate, whether the server's IP is on a spam blacklist, analytics and consent platform, security headers present; a group the audit did not record is null); checkDetails, the report of each single check as the check tools give it (llms.txt validation with its errors and warnings, structured data entities with errors and warnings, title, description, Open Graph and other meta tags, robots.txt rules for AI agents and the sitemap, the redirect chain, the TLS certificate, each spam list, the server's response time, technologies), with an audit from before 19 November 2026 carrying only some of them and saying so, and lists cut to 25 entries with their full count; the link to the full report on nfw.run; and how to contact NFW Web Studio or book a call to have the fixes done: offer it to the person after the fixes, without pressing.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "The requestId returned by start_audit or find_audit"
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "en",
+              "it"
+            ],
+            "description": "Language of the answer's words and links: en or it. Defaults to en."
+          }
+        },
+        "required": [
+          "requestId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "run_check",
+      "title": "Run one single check of a page",
+      "description": "Runs one check of one page: check picks the tool (blacklist, ssl, schema, llms-txt, robots-sitemap, redirect, meta-tags, speed, techs or broken-links) and url the page, which may be any page of a site, not only its homepage. It runs our full audit of that page in a queue, but most checks are saved as soon as their part of the audit ends, so the call waits for its own check (up to 45 seconds) and returns the report itself. speed and broken-links need the end of the audit: the call waits for them only when the dashboard's estimate fits in the 45 seconds, and otherwise returns a checkId at once, which get_check with that check and checkId follows. If the wait runs out, the answer is the checkId too. Once the check's report is in, the full audit of the page keeps running in the background at a lower priority and can take longer: get_audit follows it. One audit answers every check of a page, so a second tool on the same page reuses it (created: false). Each account or API key can check 8 different pages an hour per tool (more with a key priority); a 429 or 503 carries retryAfterSeconds, and a 403 means the site cannot be checked: do not retry. When the person wants the whole picture of a site rather than one answer, start_audit is the better call.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": true
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "check": {
+            "type": "string",
+            "enum": [
+              "blacklist",
+              "ssl",
+              "schema",
+              "llms-txt",
+              "robots-sitemap",
+              "redirect",
+              "meta-tags",
+              "speed",
+              "techs",
+              "broken-links"
+            ],
+            "description": "The check to run: blacklist, ssl, schema, llms-txt, robots-sitemap, redirect, meta-tags, speed, techs, broken-links"
+          },
+          "url": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048,
+            "description": "The page to check, e.g. example.com or https://www.example.com/shop"
+          }
+        },
+        "required": [
+          "check",
+          "url"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_check",
+      "title": "Read a single check",
+      "description": "run_check already returns the report of most checks in its own answer, so get_check is for speed and broken-links when they did not fit the wait, for a run_check whose wait ran out, and for reading another tool of the same checkId. Reads a check started with run_check: its status (queued, running, succeeded or failed), and once it exists its report exactly as the dashboard gives it, with lists cut to 25 entries and the full count in truncated. While it is queued or running, pollAfterMs says when to ask again. A check is saved as soon as its part of the audit ends, so it can be succeeded while the audit of the page still runs (auditStillRunning): the audit goes on in the background at a lower priority once the check's report is in and can take longer, so other checks may land later, and get_audit follows it. One audit answers every check of a page: after run_check, call get_check with the same checkId and another check for any other tool, or get_audit with the checkId for everything. Each answer says in one line what the check does and does not mean.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "check": {
+            "type": "string",
+            "enum": [
+              "blacklist",
+              "ssl",
+              "schema",
+              "llms-txt",
+              "robots-sitemap",
+              "redirect",
+              "meta-tags",
+              "speed",
+              "techs",
+              "broken-links"
+            ],
+            "description": "The check to read: blacklist, ssl, schema, llms-txt, robots-sitemap, redirect, meta-tags, speed, techs, broken-links"
+          },
+          "checkId": {
+            "description": "The checkId returned by run_check (required: one of checkId or the deprecated id must be given)",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "id": {
+            "description": "Deprecated alias of checkId, still accepted",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "check"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "find_audit",
+      "title": "Find a site's latest audit",
+      "description": "Finds the latest successful public audit of a site, by its host (e.g. example.com; www and the scheme are ignored). Returns its requestId, for get_audit, and the link to its report. Answers found: false when the site has no public audit yet: start_audit makes one.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253,
+            "description": "The site's host, e.g. example.com"
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "en",
+              "it"
+            ],
+            "description": "Language of the answer's words and links: en or it. Defaults to en."
+          }
+        },
+        "required": [
+          "host"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "search_divisions",
+      "title": "Search places by name",
+      "description": "Finds places (country, region, county or city) by name, ignoring case and accents, largest population first. Use it to resolve a name such as Munchen or Reggio into the exact place and its id before find_scan, or to check how a place is spelled. A place appearing here does not mean it has been scanned: find_scan says that.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "term": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Part of the place's name, e.g. verona or münchen"
+          },
+          "country": {
+            "description": "ISO 3166 alpha-2 country code to narrow the search, e.g. IT or DE",
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 2
+          },
+          "level": {
+            "description": "Only places of this level",
+            "type": "string",
+            "enum": [
+              "country",
+              "region",
+              "county",
+              "city"
+            ]
+          },
+          "limit": {
+            "description": "Most places to return, default 25",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "required": [
+          "term"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "find_scan",
+      "title": "Find a place's State of the Web scans",
+      "description": "Finds the finished State of the Web scans (the monthly measurement of every business website in a city) of a place, by name or by id from search_divisions, newest first, each with its scanId, month, scanner version and the link to its report on nfw.run. Answers found: false when the place has not been scanned. Scans of different scanner versions are not directly comparable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "place": {
+            "description": "The place's name, e.g. Verona; accents and case are ignored",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "divisionId": {
+            "description": "The place's id from search_divisions, instead of its name",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "en",
+              "it"
+            ],
+            "description": "Language of the answer's words and links: en or it. Defaults to en."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_scan",
+      "title": "Read a State of the Web scan",
+      "description": "Reads a State of the Web scan: how many businesses and websites it covers, the average and median Lighthouse scores and AI Crawlability Score, pages and Search Console figures, and the link to the report. Name a place (place or divisionId) for its newest finished scan, with optional period or scannerVersion to pick another, or pass a scanId from find_scan. Set compareToCountry to add the same figures over the place's whole country, to say whether it is above or below. Check scannerVersion before comparing two scans: figures from different versions do not compare. Ask for sections to add detail. A scan that is not finished has provisional figures (final: false). The answer carries the scan's archive (version DOI, Zenodo, Hugging Face and Kaggle addresses, and when it was frozen; null for a scan never deposited) and a citation line that uses the dated report address and the DOI: cite that line. The AI Crawlability Score is a 0 to 100 measure of how ready a site is to be read and cited by AI assistants; the answer carries its definition.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "scanId": {
+            "description": "The scanId or slug of one scan, from find_scan. Omit it to name a place instead.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "place": {
+            "description": "A place's name, e.g. Verona (accents and case ignored): reads its newest finished scan. If the name fits more than one place, the answer lists them with their divisionId.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "divisionId": {
+            "description": "A place's id from search_divisions, instead of its name",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "period": {
+            "description": "With a place: the scan of that month, YYYY-MM, instead of the newest",
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}$"
+          },
+          "scannerVersion": {
+            "description": "With a place: the scan made with that scanner version, e.g. 1.2.0",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "compareToCountry": {
+            "description": "Add the country's figures next to the scan's, for comparison",
+            "type": "boolean"
+          },
+          "sections": {
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "layers",
+                "aiChecks",
+                "issues",
+                "technologies",
+                "structuredData",
+                "blacklist",
+                "percentiles",
+                "media"
+              ]
+            },
+            "description": "Extra detail to add to the headline figures: layers (by business category), aiChecks (each AI Crawlability Score point), issues (why sites failed), technologies (most used tech), structuredData (JSON-LD types and basic tags), blacklist (spam listed servers), percentiles (distribution of scores and timings), media (images, video, fonts). Omit for the headline only."
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "en",
+              "it"
+            ],
+            "description": "Language of the answer's words and links: en or it. Defaults to en."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_ai_crawlability_score_rules",
+      "title": "How the AI Crawlability Score is calculated",
+      "description": "Every ruleset of the AI Crawlability Score, newest first, with the weight of each of its points (they sum to 100) and the one new scans use. Use it to explain a score, or why two scans' AI Crawlability Scores differ. The answer carries a plain definition of the AI Crawlability Score.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "locale": {
+            "type": "string",
+            "enum": [
+              "en",
+              "it"
+            ],
+            "description": "Language of the answer's words and links: en or it. Defaults to en."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_scan_breakdown",
+      "title": "Cut a scan by sector, technology, consent, content, security, channels, contacts or forms",
+      "description": "Reads a finished State of the Web scan cut one way the headline does not show, over its working sites (a site counts once). kind: layers (Lighthouse and AI Crawlability Score of each business sector, e.g. dentists against restaurants), technologies (each CMS, framework and CDN with its share and the mean performance and AI Crawlability Score of the sites that use it), consent (cookie consent platforms and analytics providers, and the sites that run analytics with no consent platform detected), content (keyword stuffing, title and meta description lengths, duplicate titles, hreflang) security (HTTPS, redirect to HTTPS, HTTP version, certificate, security headers present), channels (messaging apps, social profiles and review listings linked, share of sites per kind and group, click to call and mailto links, shown on desktop only or mobile only), contacts (phone and email categories, contact page linked, phone not in the first mobile screen, email domains with no mail records, listing data not shown on the page) or forms (contact forms, providers, captcha, consent, third party or mailto actions, plain http, unlabeled fields, endpoints that do not answer). Counts cover every audited page (up to 5); 'shown' means on screen or in a collapsed navigation menu; null means not measured, never zero, so read the base (sitesChecked or sitesMeasured). These are not a contact score, and never present them as a share of businesses without a website; forms are looked at, never submitted, and no phone number, email or handle is returned. Name a place (place or divisionId) for its newest finished scan, with optional period or scannerVersion, or pass a scanId from find_scan. minSites leaves out groups with fewer sites (default 5). Only the home page is measured; call get_methodology (topic limits) before presenting a figure as typical of a sector.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "layers",
+              "technologies",
+              "consent",
+              "content",
+              "security",
+              "channels",
+              "contacts",
+              "forms"
+            ],
+            "description": "layers, technologies, consent, content, security, channels, contacts or forms"
+          },
+          "scanId": {
+            "description": "The scanId or slug of one scan, from find_scan. Omit it to name a place instead.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "place": {
+            "description": "A place's name, e.g. Verona (accents and case ignored): reads its newest finished scan. If the name fits more than one place, the answer lists them with their divisionId.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "divisionId": {
+            "description": "A place's id from search_divisions, instead of its name",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "period": {
+            "description": "With a place: the scan of that month, YYYY-MM, instead of the newest",
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}$"
+          },
+          "scannerVersion": {
+            "description": "With a place: the scan made with that scanner version, e.g. 1.2.0",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "minSites": {
+            "description": "Leave out groups with fewer sites than this, default 5",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "limit": {
+            "description": "Most groups per list, default 25",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "en",
+              "it"
+            ],
+            "description": "Language of the answer's words and links: en or it. Defaults to en."
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "rank_places",
+      "title": "Rank places on a figure",
+      "description": "Orders the places with a finished State of the Web scan on one figure of their report, from their latest scan: metric aiScore (default), aiScoreMedian, performance, accessibility, bestPractices, seo, sitemapPct, searchConsolePct, canonicalPct, jsonLdPct or workingWebsitePct. Only scans of one scanner version are ranked (default the newest; two versions never compare), places with fewer than minSites working sites (default 30) are left out, and the answer says what was skipped. Narrow with country (ISO alpha-2, e.g. IT) and level (country, region, county, city). A ranking compares measured business websites in an Overture Maps sample, not the quality of a place or of its businesses: say so when presenting one.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "metric": {
+            "description": "The figure to order on, default aiScore",
+            "type": "string",
+            "enum": [
+              "aiScore",
+              "aiScoreMedian",
+              "performance",
+              "accessibility",
+              "bestPractices",
+              "seo",
+              "sitemapPct",
+              "searchConsolePct",
+              "canonicalPct",
+              "jsonLdPct",
+              "workingWebsitePct"
+            ]
+          },
+          "country": {
+            "description": "ISO 3166 alpha-2 country code, e.g. IT",
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 2
+          },
+          "level": {
+            "description": "Only places of this level",
+            "type": "string",
+            "enum": [
+              "country",
+              "region",
+              "county",
+              "city"
+            ]
+          },
+          "scannerVersion": {
+            "description": "Rank the scans of this scanner version, e.g. 1.2.0; default the newest",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "minSites": {
+            "description": "Leave out places with fewer working sites, default 30",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "limit": {
+            "description": "Most places to return, default 25",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "order": {
+            "description": "desc (best first, default) or asc",
+            "type": "string",
+            "enum": [
+              "desc",
+              "asc"
+            ]
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "en",
+              "it"
+            ],
+            "description": "Language of the answer's words and links: en or it. Defaults to en."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "compare_places",
+      "title": "Compare two places",
+      "description": "Compares the latest State of the Web scans of two places on the same scanner version, figure by figure, and says in words who does better and by how much (differences under 5% count as in line). If the two places have no scan in common on one scanner version, it says they are not comparable rather than comparing anyway. The AI Crawlability Score is compared under today's rules for both. Use search_divisions to find the exact name of a place that is ambiguous.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "placeA": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The first place's name, e.g. Verona"
+          },
+          "placeB": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The second place's name, e.g. Padova"
+          },
+          "scannerVersion": {
+            "description": "Compare the scans of this scanner version; default the newest both places have",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "en",
+              "it"
+            ],
+            "description": "Language of the answer's words and links: en or it. Defaults to en."
+          }
+        },
+        "required": [
+          "placeA",
+          "placeB"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_trend",
+      "title": "Follow a place over time",
+      "description": "One figure of a place's State of the Web scans month after month, newest scan last, grouped by scanner version because only scans of the same version compare (a change of version is a change of the instrument, not of the place). metric as in rank_places (default aiScore). A place scanned once has a single point: the answer says so instead of a trend.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "place": {
+            "description": "The place's name, e.g. Verona",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "divisionId": {
+            "description": "The place's id from search_divisions, instead of its name",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "metric": {
+            "description": "The figure to follow, default aiScore",
+            "type": "string",
+            "enum": [
+              "aiScore",
+              "aiScoreMedian",
+              "performance",
+              "accessibility",
+              "bestPractices",
+              "seo",
+              "sitemapPct",
+              "searchConsolePct",
+              "canonicalPct",
+              "jsonLdPct",
+              "workingWebsitePct"
+            ]
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "en",
+              "it"
+            ],
+            "description": "Language of the answer's words and links: en or it. Defaults to en."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_methodology",
+      "title": "How the State of the Web is measured",
+      "description": "The methodology behind every State of the Web figure, with its sources and limits: where the businesses and their websites come from (Overture Maps, with the licences and the attribution line), how a business gets its sector (the table from Overture categories to our 25 reported sectors), what counts as a working website, how a scan measures a site (Lighthouse, runs and median, calibration), how the AI Crawlability Score is calculated (every point, its weight under each rules version and why), what the figures do not measure, the scanner and rules versions, and the three repositories that archive the data (Zenodo, Hugging Face, Kaggle). Call it before quoting a city figure or explaining a score, and cite the answer's citation line. topic picks one subject (default overview, which lists them); place adds that city's latest scan: its Overture dataset date, scanner version, share of sites that failed and its AI Crawlability Score statistics. The same text is available as resources (nfw://methodology/...).",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "topic": {
+            "description": "overview (default, lists the topics), source (Overture Maps, licences, attribution), layers (Overture category to sector table), websites (what counts as a business and a working site), scan (how a site is measured), ai_crawlability_score (the points, weights and why), limits (what the figures do not measure), versions (scanner and rules changelog)",
+            "type": "string",
+            "enum": [
+              "overview",
+              "source",
+              "layers",
+              "websites",
+              "scan",
+              "ai_crawlability_score",
+              "limits",
+              "versions"
+            ]
+          },
+          "place": {
+            "description": "A place's name, e.g. Verona: adds that city's latest finished scan to the answer",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "divisionId": {
+            "description": "A place's id from search_divisions, instead of its name",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "en",
+              "it"
+            ],
+            "description": "Language of the answer's words and links: en or it. Defaults to en."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_prices",
+      "title": "NFW Web Studio starting prices",
+      "description": "NFW Web Studio's starting prices, in euros, for websites, landing pages, redesigns, SEO and the monthly plans, each with the page that explains it. Only starting prices: a project is quoted on its scope.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "locale": {
+            "type": "string",
+            "enum": [
+              "en",
+              "it"
+            ],
+            "description": "Language of the answer's words and links: en or it. Defaults to en."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "request_quote",
+      "title": "Pass a person's request for a quote to NFW Web Studio",
+      "description": "Sends NFW Web Studio a person's request to be contacted or quoted, for example after get_audit showed them what to fix. It stores personal data, so it needs the person's explicit consent: call it only when the person asked to be contacted or for a quote, never infer consent, never invent or guess the person's name, email or message, and always show them the privacy policy link first. The first call needs no details at all: call it with nothing but the locale (no name, email or message, no placeholders), and it stores nothing and answers consentRequired with the privacy policy URL and the exact consent sentence. Show both to the person, collect their name, email and message from them, and call again with those, consent: true and consentText set to that sentence only after the person has said yes. A stored request is answered by email within 24 hours and kept 12 months. Limits: one request per email an hour, and a cap on requests overall; a refusal carries retryAfterSeconds.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "The person's name, as they gave it. Required once the person has consented; leave it out on the consent call, never use a placeholder",
+            "type": "string",
+            "maxLength": 200
+          },
+          "email": {
+            "description": "The email address to answer, as the person gave it. Required once the person has consented; leave it out on the consent call, never use a placeholder",
+            "type": "string",
+            "maxLength": 254
+          },
+          "message": {
+            "description": "What the person wants, in their words: the project or the fixes to quote. Required once the person has consented; leave it out on the consent call, never use a placeholder",
+            "type": "string",
+            "maxLength": 4000
+          },
+          "service": {
+            "description": "Optional, free text: the service they are interested in, e.g. SEO Optimisation",
+            "type": "string",
+            "maxLength": 120
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "en",
+              "it"
+            ],
+            "description": "Language of the answer's words and links: en or it. Defaults to en."
+          },
+          "consent": {
+            "description": "true only after the person has read the privacy policy and agreed to the consent sentence",
+            "type": "boolean"
+          },
+          "consentText": {
+            "description": "The exact consent sentence the first call returned, unchanged, in the person's language",
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  ],
+  "prompts": [
+    {
+      "name": "audit_my_site",
+      "title": "Audit my site and propose fixes",
+      "description": "Runs the free audit of a website and turns the result into a short, ordered list of fixes."
+    },
+    {
+      "name": "explain_a_city_report",
+      "title": "Explain a city's State of the Web report",
+      "description": "Reads a city's latest report with its methodology and says what it does and does not show."
+    },
+    {
+      "name": "pitch_a_sector",
+      "title": "Pitch a sector in a city",
+      "description": "Finds where a business sector in a city is weakest and frames it as an opportunity, without overclaiming."
+    },
+    {
+      "name": "compare_two_places",
+      "title": "Compare two places",
+      "description": "Compares two cities on one scanner version and says who is ahead, with the caveats."
+    },
+    {
+      "name": "how_far_can_i_trust_this",
+      "title": "How far can I trust this data",
+      "description": "Explains the source, method and limits of the State of the Web in plain words."
+    }
+  ],
+  "resources": [
+    {
+      "uri": "nfw://methodology",
+      "name": "methodology",
+      "title": "State of the Web methodology",
+      "description": "Overview of how the State of the Web is measured, with links to every topic."
+    },
+    {
+      "uri": "nfw://methodology/data-source",
+      "name": "methodology-data-source",
+      "title": "Where the data comes from",
+      "description": "Where the businesses and their websites come from (Overture Maps), the licences and the attribution line."
+    },
+    {
+      "uri": "nfw://methodology/layers",
+      "name": "methodology-layers",
+      "title": "How a business gets its sector",
+      "description": "The table from Overture basic_category to the report's sectors."
+    },
+    {
+      "uri": "nfw://methodology/ai-crawlability-score",
+      "name": "methodology-ai-crawlability-score",
+      "title": "How the AI Crawlability Score is calculated",
+      "description": "How the AI Crawlability Score is calculated: the points, their weights per rules version, and why."
+    },
+    {
+      "uri": "nfw://methodology/limits",
+      "name": "methodology-limits",
+      "title": "What the figures do not measure",
+      "description": "What the figures do and do not measure."
+    }
+  ],
+  "resourceTexts": {
+    "nfw://methodology": {
+      "en": "# State of the Web methodology: overview\n\nPage: https://www.nfw.run/state-of-the-web/method\n\nMarkdown: https://www.nfw.run/state-of-the-web/method.md\n\n## State of the Web methodology: overview\n\nThe State of the Web measures how every business website in a city looks to a visitor and to an AI assistant: Lighthouse scores of the homepage, the AI Crawlability Score, the basics a search engine needs, and the technologies in use. Businesses come from Overture Maps; every website analyzed is the one listed on the business's Overture entry. Reports publish aggregates only (averages, medians, percentiles), never a single business's result.\n\nThe AI Crawlability Score is NFW Web Studio's own measure, not an industry standard: it cannot be compared with outside tools. Two figures compare only when they come from the same scanner version and the same AI Crawlability Score rules (a patch release, such as 1.2.1 after 1.2.0, compares with its own minor).\n\nAsk for a topic to read it in full:\n\n- source: Where the data comes from\n- layers: How a business gets its category\n- websites: What counts as a business, a website and a working website\n- scan: How a scan measures a site\n- ai_crawlability_score: How the AI Crawlability Score is calculated\n- limits: What the figures do and do not measure\n- versions: Scanner and AI Crawlability Score versions\n\nAttribution: © OpenStreetMap contributors, Overture Maps Foundation"
+    },
+    "nfw://methodology/data-source": {
+      "en": "# Where the data comes from\n\nPage: https://www.nfw.run/state-of-the-web/overture-maps\n\nMarkdown: https://www.nfw.run/state-of-the-web/overture-maps.md\n\n## Where the businesses come from\n\nThe businesses come from Overture Maps, an open dataset of places and businesses that several maps also use. We count the ones whose point falls within the city's administrative limits, the municipality rather than the province, after leaving out the categories that are not relevant to an online presence.\n\nEach business's website is the one listed on its entry. This is not the official business register: these are the businesses a customer finds on a map, with the details the map carries.\n\n## Where the data comes from\n\nThe businesses and the website they list come from Overture Maps, an open dataset of places. We use no other source to find websites: every site analyzed is the one listed on the business's Overture entry.\n\nPlaces have no single licence for the whole theme: each provider has its own, all permissive. CDLA Permissive 2.0 for Meta, Microsoft, PinMeTo, Krick, RenderSEO, DAC and BrightQuery, Apache 2.0 for Foursquare (whose data was transformed to Overture's schema) and CC0 1.0 for AllThePlaces.\n\nAdministrative boundaries (the divisions theme) are licensed ODbL and come from OpenStreetMap, geoBoundaries, Esri Community Maps and LINZ. That is why our reports carry the line Overture gives for data that includes OpenStreetMap.\n\nOverture's page states no sharing or derived data obligations beyond that line: we add no conditions that are not there, and refer to each source's own licence for the details.\n\nAttribution: © OpenStreetMap contributors, Overture Maps Foundation\n\n## Where the data is archived\n\nThe full report of every scan, in JSON and CSV, is archived on Zenodo with a DOI of its own and the CC BY 4.0 license. The same files are on Hugging Face, in one folder per scan, and on Kaggle, as one dataset with every city.\n\nA frozen report no longer changes: its figures, its breakdowns and the national average it is compared with stay as they were on the day of the deposit, even if the way of calculating them is updated later. A report that is not frozen yet can be recalculated when a new version of the statistics ships. To cite a report, use the DOI of its edition: the concept DOI groups every edition of a city.\n\n## Where the data comes from\n\nOverture does not collect data in the field: it merges different sources, compares them and removes duplicates. Its sources include OpenStreetMap, data contributed by its members (for places mostly Meta and Microsoft, for roads also TomTom), buildings derived from satellite imagery, and open government datasets, such as addresses.\n\nEach place carries the sources it comes from and a confidence score, which says how likely it is that the business really exists there. The data is published under open licences that vary by theme and by source (places have one licence per provider, boundaries are ODbL), and can be downloaded freely.\n\n## Our first attempt: OpenStreetMap\n\nWe built our first scans on OpenStreetMap, the free map maintained by volunteers around the world. For roads, paths, buildings and navigation it is excellent, often more detailed than commercial maps.\n\nFor businesses, though, the data goes stale. A shop that closed years ago stays on the map until a local volunteer notices, and the same goes for opening hours, phone numbers and above all website addresses: on many entries the website was gone, had changed, or had never been added. For a scan that starts from the website each business lists, that was the weakest point.\n\nOverture handles this problem much better, because it merges several sources, including the listings businesses keep up to date themselves on its members' platforms, and compares them. That is why, since then, the state of the web scans count businesses from Overture Maps.\n\n## How we use it in the scans\n\nFor each city we take the administrative boundaries from the divisions theme and the businesses from the places theme: we count the ones whose point falls within the boundaries, after leaving out the categories that are not relevant to an online presence. Each business's website is the one listed on its Overture entry, and every check starts from there.\n\nIt remains a list of businesses found on a map, not the official business register: a business without an entry does not appear, and an entry with an old website leads to a site that does not open. That is also why the reports tell the businesses that list a website apart from those that have a working one.\n\nAttribution: © OpenStreetMap contributors, Overture Maps Foundation"
+    },
+    "nfw://methodology/layers": {
+      "en": "# How a business gets its category\n\nPage: https://www.nfw.run/state-of-the-web/method\n\nMarkdown: https://www.nfw.run/state-of-the-web/method.md\n\n## How a business gets its category\n\nEvery Overture business carries a base category (basic_category). We assign it to one of the report's sectors, following the table below. A business's sector depends only on that category: we do not pick it by hand, business by business.\n\nBefore assigning sectors we drop the categories that are not relevant to an online presence: places of worship, parks, hospitals, schools, banks, fuel stations, government offices, museums and stations. A category that appears in no group goes to \"other\", which the reports do not show. The table is the one of release 2026-08-19.0 of the data.\n\n*From Overture category to report sector*\n\n| Sector | Overture categories (basic_category) |\n| --- | --- |\n| Restaurants | restaurant, casual_eatery, fast_food_restaurant, food_and_drink, food_service |\n| Cafés | cafe, coffee_shop, smoothie_juice_bar |\n| Bars and pubs | bar, lounge, alcoholic_beverage_venue, brewery, winery, distillery |\n| Food shops | food_and_beverage_store, farmers_market |\n| Lodging | hotel, inn, resort, bed_and_breakfast, lodging, private_lodging |\n| Travel | travel_service, rental_service, recreational_equipment_rental, taxi_or_ride_share_service |\n| Fashion and beauty | fashion_and_apparel_store, personal_care_and_beauty_store |\n| Home and tech | hardware_home_and_garden_store, electronics_store |\n| Other shops | shopping, specialty_store, flowers_and_gifts_store, arts_crafts_and_hobby_store, sporting_goods_store, toys_and_games_store, musical_instrument_and_pro_audio_store, office_supply_store |\n| Automotive | automotive_service, vehicle_service, auto_dealer, vehicle_dealer, vehicle_parts_store |\n| Professional services | professional_service, b2b_office_and_professional_service, security_service, technical_service, services_and_business |\n| Legal | attorney_or_law_firm, legal_service |\n| Finance | financial_service |\n| Real estate | real_estate_service, apartment |\n| Industry | manufacturer, supplier_or_distributor, wholesaler, b2b_service, b2b_industrial_and_machine_service, b2b_transportation_and_storage_service, industrial_facility_or_service, agricultural_service |\n| Construction | home_service, building_or_construction_service |\n| Health | primary_care_or_general_clinic, vision_or_eye_care_clinic, diagnostics_imaging_or_lab_service, medical_service, health_care, pharmacy_and_drug_store, specialized_health_care, behavioral_or_mental_health_clinic, complementary_and_alternative_medicine, physical_medicine_and_rehabilitation, surgery, reproductive_perinatal_and_womens_care, pediatric_clinic, outpatient_care_facility, specialized_medical_facility, senior_living_facility |\n| Dentists | dental_clinic |\n| Beauty and wellness | personal_or_beauty_service, wellness_service |\n| Sport and fitness | gym, fitness_studio, sport_or_fitness_facility, sport_or_recreation_club, sports_complex, sports_and_recreation, swimming_pool |\n| Pets | animal_or_pet_service, animal_and_pet_store |\n| Education | education, tutoring_service, specialty_school, place_of_learning, educational_service |\n| Creative and media | design_service, media_service, printing_service |\n| Events and leisure | event_or_party_service, arts_and_entertainment, arts_and_crafts_space, arcade, event_venue, gaming_venue |\n| Local services | laundry_service, family_service, storage_facility |\n\nAttribution: © OpenStreetMap contributors, Overture Maps Foundation"
+    },
+    "nfw://methodology/ai-crawlability-score": {
+      "en": "# How the AI Crawlability Score is calculated\n\nPage: https://www.nfw.run/state-of-the-web/ai-crawlability-score\n\nMarkdown: https://www.nfw.run/state-of-the-web/ai-crawlability-score.md\n\n## How we calculate the AI Crawlability Score\n\nThe AI Crawlability Score measures how ready a site is to be read and cited by AI assistants and AI search. It runs from 0 to 100 and is the weighted mean of eleven checks, from the content in the HTML to the ARD (Agentic Resource Discovery) manifest, computed for every working site we audited.\n\nThe AI Crawlability Score says how well an assistant such as ChatGPT, Claude or Gemini can read a site and tell what the business is. It runs from 0 to 100 and is the weighted average of eleven checks, explained one by one on its own page, together with the versions of the rules. A check that could not be verified does not count as failed: the site is judged on the others.\n\nThe ARD (Agentic Resource Discovery) manifest, one of the eleven checks, is looked for in this order: the Agentmap line of robots.txt, a rel=\"ard\" or rel=\"ai-catalog\" link in the home page's HTML as the server sends it, the same links in the home page's HTTP headers, and only with none of these the files /.well-known/ard.json and /.well-known/ai-catalog.json. The first one named explicitly decides which manifest we judge, even when it then fails to open. We validate it with the same conformance test Lighthouse uses in its Agentic Browsing category, the one PageSpeed Insights shows too, so our verdict matches its own. One difference: to Lighthouse a site without a manifest is not applicable, to us it fails the check.\n\n## Rules version 2.0.0\n\n2026-10-02T19:58:13.691Z\n\n*The eleven checks behind the AI Crawlability Score and the weight of each*\n\n| Check | Weight | A site passes when |\n| --- | --- | --- |\n| Content in the HTML | 20 (partial credit) | its analyzed pages are not rendered by the browser alone. The score is the share of non client-side pages among those whose rendering is known. |\n| llms.txt | 10 | the file /llms.txt exists. |\n| robots.txt allows AI | 15 | robots.txt exists and does not disallow the whole site to every bot or to a known AI crawler. An Allow that re-opens part of the site is not taken into account. |\n| Structured data | 15 | the main page carries JSON-LD structured data. |\n| Sitemap | 10 | a sitemap.xml was found. |\n| Title | 5 | the main page has a title. |\n| Meta description | 5 | the main page has a meta description. |\n| Canonical | 5 | the main page declares a canonical URL. |\n| HTTPS | 5 | the site is served over HTTPS. |\n| Lighthouse SEO | 5 (partial credit) | the score is the main page's Lighthouse SEO score, divided by 100. |\n| ARD manifest | 5 | the site publishes a valid ARD (Agentic Resource Discovery) manifest: we find it, and it passes the conformance test, the same as Lighthouse's, with no error. A site without a manifest fails. |\n| Total | 100 |  |\n\n## Rules version 1.0.0\n\n2026-09-22T20:33:54.000Z\n\n*The eleven checks behind the AI Crawlability Score and the weight of each*\n\n| Check | Weight | A site passes when |\n| --- | --- | --- |\n| Content in the HTML | 20 (partial credit) | its analyzed pages are not rendered by the browser alone. The score is the share of non client-side pages among those whose rendering is known. |\n| llms.txt | 15 | the file /llms.txt exists. |\n| robots.txt allows AI | 15 | robots.txt exists and does not disallow the whole site to every bot or to a known AI crawler. An Allow that re-opens part of the site is not taken into account. |\n| Structured data | 15 | the main page carries JSON-LD structured data. |\n| Sitemap | 10 | a sitemap.xml was found. |\n| Title | 5 | the main page has a title. |\n| Meta description | 5 | the main page has a meta description. |\n| Canonical | 5 | the main page declares a canonical URL. |\n| HTTPS | 5 | the site is served over HTTPS. |\n| Lighthouse SEO | 5 (partial credit) | the score is the main page's Lighthouse SEO score, divided by 100. |\n| Total | 100 |  |\n\n## Check by check, and why that weight\n\nThe weights follow three ideas. The three heaviest checks, 50 points out of 100, decide whether an AI can read and understand the site at all: content in the HTML, robots.txt and structured data. If they fail, the rest matters little. Next, with 10 each, come the two files that help find the pages: the sitemap and llms.txt. At the bottom, with 5 points each, the basics almost everyone has, which separate neglected sites rather than reward the best ones, and the ARD manifest, which almost nobody has yet.\n\n- Content in the HTML (20): This is the heaviest check because it decides whether the others matter. Many AI crawlers do not run JavaScript: if the content only appears after the browser has worked, they see an almost empty page, and no title, structured data or sitemap can save it. It gives partial credit because a site can have some pages ready and others not.\n- llms.txt (10): It is the only file written for AI assistants: a short, clean map of the site in plain text, which an assistant reads without having to interpret the design. It weighs 10 because it is cheap to have and a deliberate signal. It does not weigh more because nobody guarantees that every assistant reads it, while the checks about access apply to any crawler. Until rules 2.0.0 it weighed 15.\n- robots.txt allows AI (15): A site closed to AI crawlers cannot be read or cited, however well it is built. It often happens by accident: a default rule from a plugin or a host that blocks everything. That is why it weighs as much as the content in the HTML: if the answer is no, the rest never arrives.\n- Structured data (15): JSON-LD states in a machine readable form who the business is, where it is and when it is open, without having to infer it from the text. The point of the score is whether an AI can tell what the business is, so this check weighs as much as the two about access.\n- Sitemap (10): It lists the pages of the site, so a crawler reaches the ones that cannot be found from the home page. It helps with finding, not reading, and a crawler can still follow links: that is why it weighs 10 and not 15.\n- Title (5): It is the first label every assistant reads on a page. Almost every site has one and on its own it says little, so the weight is low: it separates neglected sites, it does not reward good ones.\n- Meta description (5): It is the summary that is often reused in results and answers. A crawler can do without it by reading the page, which is why the weight is low.\n- Canonical (5): It says which address is the main version of a page, so an AI that finds several copies cites the right one. It is about tidiness more than access: low weight.\n- HTTPS (5): Many tools treat a site without HTTPS as untrustworthy, and some crawlers avoid it. Almost everyone has it today, so it separates few sites and the weight is low.\n- Lighthouse SEO (5): It collects many basics the other checks do not look at, such as links crawlers can follow and pages that can be indexed. It weighs little because it partly overlaps with title, meta description and canonical, which we already count. It gives partial credit because Lighthouse scores from 0 to 100.\n- ARD manifest (5): The ARD manifest lists the resources a site offers to AI agents, such as an MCP server or a skill, in a file that agent catalogs index: after being read, it is the step to being used. It weighs 5 because very few sites publish one today, and it only matters to those with something to offer agents. We validate it with Lighthouse's test, so our verdict matches PageSpeed Insights'. It counts from rules 2.0.0.\n\n## The AI crawlers we check for\n\nFor the robots.txt check we look at whether the site is closed to every bot, or to any of these:\n\n- GPTBot\n- OAI-SearchBot\n- ChatGPT-User\n- ClaudeBot\n- Claude-Web\n- anthropic-ai\n- PerplexityBot\n- Google-Extended\n- CCBot\n- Applebot-Extended\n\n## When a figure is missing\n\nA check the audit cannot answer is left out for that site, and the remaining weights are rescaled. A site whose page rendering is unknown, for instance, is scored out of 80 rather than given zero: missing data never counts as a failure.\n\n## Two scores: the one of its day and today's\n\nThe score's rules, its checks and their weights, carry a version number and never change once published: any change is a new version. Every audit and every report keeps the score computed with the rules of the day it was made, so published figures do not move. When the rules have changed since, it shows the score with today's rules beside it, and that is the one we use to compare two sites or two audits. A scan made before a check existed, such as the ARD manifest before 2 October 2026, does not count it: that check is left out, not failed.\n\nAttribution: © OpenStreetMap contributors, Overture Maps Foundation"
+    },
+    "nfw://methodology/limits": {
+      "en": "# What the figures do and do not measure\n\nPage: https://www.nfw.run/state-of-the-web/method\n\nMarkdown: https://www.nfw.run/state-of-the-web/method.md\n\n## What these figures do and do not measure\n\nA report says precise things, and only those. These are the limits to keep in mind when quoting one of its figures.\n\n- Homepage only. Lighthouse and the AI Crawlability Score measure each site's main page, not the whole site: the figure is that of a shop window, not of every page.\n- Working sites only. The web figures cover the sites that answer. Sites that do not answer, or that block our tool, are left out: a site behind a bot check can be unmeasurable while working for a visitor.\n- Only businesses that list a website on Overture. A business with no website on its listing is not measured on the web, and a listing with an old website leads to a page that does not open. Every report says how many businesses list a website and how many have a working one.\n- A sample, not a register. Overture is not the business register: it covers some businesses and some areas better than others, so the picture can lean towards businesses with a well kept listing.\n- A site counts once. When several businesses list the same site, it counts once in the web figures. Business counts count each one.\n- One language. Our tool presents itself as an Italian browser: a multilingual site is measured in its Italian version.\n- Search Console is recognised only from a meta tag or the DNS, so the real share can be higher than the one we show.\n- The AI Crawlability Score is our own measure, not a market standard: it cannot be compared with outside tools. It changes with rules versions, and two reports compare only on the same scanner and the same rules.\n- Cities only, and only averages and medians. Reports do not say who is best in a sector or which studios do better, and they publish no single business's result.\n\n## What we do not publish\n\nAggregate figures only. No single business's or single site's result appears in the reports or in the public data. Anyone who wants to see their own can ask for it on a free call.\n\nThe aggregate figures of every scan are also available as JSON from the dashboard's public API (GET /state-of-the-web/v1/scans/{scanId}), for anyone who wants to cite or reuse them.\n\nAttribution: © OpenStreetMap contributors, Overture Maps Foundation"
+    }
+  }
+}
