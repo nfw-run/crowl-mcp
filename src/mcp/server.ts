@@ -8,6 +8,7 @@ import {
   MCP_DATA_POLICY,
   MCP_DATA_POLICY_TOOLS,
   MCP_SERVER_ABOUT,
+  MCP_SERVER_GUIDANCE,
   MCP_SERVER_NAME,
   MCP_SERVER_TITLE,
   GET_CHECK_INPUT,
@@ -59,7 +60,7 @@ export const CONTENT_UNAVAILABLE = {
 export function createMcpServer(context: ToolContext): McpServer {
   const server = new McpServer(
     { name: MCP_SERVER_NAME, title: MCP_SERVER_TITLE, version: MCP_SERVER_VERSION },
-    { capabilities: { tools: {} }, instructions: `${MCP_SERVER_ABOUT} ${MCP_DATA_POLICY.en}` },
+    { capabilities: { tools: {} }, instructions: `${MCP_SERVER_ABOUT} ${MCP_SERVER_GUIDANCE} ${MCP_DATA_POLICY.en}` },
   );
 
   // PostHog's MCP analytics (`analytics.ts`), on this request's server: it also covers the tools registered below.

@@ -9,6 +9,7 @@ import {
   MCP_DATA_POLICY,
   MCP_SERVER_ABOUT,
   MCP_SERVER_DESCRIPTION,
+  MCP_SERVER_GUIDANCE,
   MCP_SERVER_NAME,
   MCP_SERVER_TITLE,
   MCP_SERVER_VERSION,
@@ -22,7 +23,7 @@ import { addressDrift } from "../src/mcp/keysUrl.js";
 import { fixture, fixtureBody } from "./helpers/content.js";
 
 /**
- * This server must say what the website's code says (version 1.13.2): its
+ * This server must say what the website's code says (version 1.13.3): its
  * definitions are compared with the ones the website's own modules produced
  * (test/fixtures/website-definitions.json), and the content fixtures with their
  * schemas and the index the website published with them.
@@ -34,6 +35,7 @@ const website = JSON.parse(readFileSync(new URL("./fixtures/website-definitions.
   version: string;
   description: string;
   about: string;
+  guidance: string;
   dataPolicy: { en: string; it: string };
   checkToolIds: string[];
   tools: { name: string; title: string; description: string; annotations: Record<string, boolean>; inputSchema: unknown }[];
@@ -43,8 +45,8 @@ const website = JSON.parse(readFileSync(new URL("./fixtures/website-definitions.
 };
 
 describe("the definitions", () => {
-  it("is version 1.13.2, read from package.json", () => {
-    expect(MCP_SERVER_VERSION).toBe("1.13.2");
+  it("is version 1.13.3, read from package.json", () => {
+    expect(MCP_SERVER_VERSION).toBe("1.13.3");
     expect(MCP_SERVER_VERSION).toBe(website.version);
   });
 
@@ -53,6 +55,7 @@ describe("the definitions", () => {
     expect(MCP_SERVER_TITLE).toBe(website.title);
     expect(MCP_SERVER_DESCRIPTION).toBe(website.description);
     expect(MCP_SERVER_ABOUT).toBe(website.about);
+    expect(MCP_SERVER_GUIDANCE).toBe(website.guidance);
     expect(MCP_DATA_POLICY).toEqual(website.dataPolicy);
   });
 
@@ -67,6 +70,21 @@ describe("the definitions", () => {
       const input = expected.name === "get_check" ? GET_CHECK_INPUT : z.object(tool.input);
       expect(z.toJSONSchema(input as never), expected.name).toEqual(expected.inputSchema);
     }
+  });
+
+  it("keeps instructions to the model out of the descriptions of the tools and their inputs", () => {
+    // The MCP directory asks that a description says what a tool does, takes and returns; the guidance is in MCP_SERVER_GUIDANCE.
+    const instruction =
+      /\b(do not (retry|infer|invent|guess|present|quote|use)|don't|always|should|must|offer it|say so|cite that|is the better call)\b|\bnever (infer|invent|present|use)\b|\b(call|use) [a-z_]+ (with|before|to)\b|\bcall it\b|\bcheck scannerVersion\b/i;
+    for (const name of Object.keys(MCP_TOOLS) as McpToolName[]) {
+      const tool = MCP_TOOLS[name];
+      expect(tool.description, name).not.toMatch(instruction);
+      for (const [key, schema] of Object.entries(tool.input)) {
+        expect((schema as { description?: string }).description ?? "", `${name}.${key}`).not.toMatch(instruction);
+      }
+    }
+    expect(MCP_SERVER_GUIDANCE).toContain("never infer consent");
+    expect(MCP_SERVER_GUIDANCE).toContain("citation line");
   });
 
   it("has the website's prompts and methodology resources", () => {

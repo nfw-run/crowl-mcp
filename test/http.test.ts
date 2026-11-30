@@ -242,6 +242,7 @@ describe("a tools/list call with a key", () => {
     expect(body.result.serverInfo.version).toBe(packageVersion);
     expect(body.result.instructions).toMatch(/own clients' sites/);
     expect(body.result.instructions).toMatch(/We do not sell data/);
+    expect(body.result.instructions).toContain("never infer consent");
   });
 
   it("lists the tools of the website's definitions: names, titles, descriptions, annotations and inputs", async () => {

@@ -1700,6 +1700,7 @@ describe("/mcp", () => {
     expect(initBody.result.instructions).toMatch(/own clients' sites/);
     expect(initBody.result.instructions).toMatch(/no pro version/);
     expect(initBody.result.instructions).toMatch(/We do not sell data/);
+    expect(initBody.result.instructions).toContain("never infer consent");
 
     const list = await POST(rpc({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }));
     const listBody = await list.json();
