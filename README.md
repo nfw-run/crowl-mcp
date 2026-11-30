@@ -12,6 +12,8 @@ The scanner measures the home page only, and the AI Crawlability Score is NFW We
 
 **Quick start:** add `https://mcp.crowl.ai` as a remote MCP server (Streamable HTTP) in your client and sign in. Every call needs a credential, free of charge: sign in with OAuth, or make an API key at <https://www.nfw.run/account#keys>.
 
+- **Cline and other agents that set servers up for you:** follow [llms-install.md](llms-install.md).
+
 - **Claude** (Settings, Connectors, add a custom connector): the URL `https://mcp.crowl.ai`, then sign in. For a key instead, choose no sign in and add the header `X-API-Key: <your key>`.
 - **ChatGPT** (Settings, Connectors, developer mode, add a connector): the URL `https://mcp.crowl.ai`, with OAuth.
 - **Claude Code:**
