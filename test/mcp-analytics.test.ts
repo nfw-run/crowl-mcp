@@ -66,6 +66,7 @@ const ARGUMENTS: Record<McpToolName, Record<string, unknown>> = {
   run_check: { check: "ssl", url: "example.com" },
   get_check: { check: "ssl", checkId: "chk-1" },
   get_audit: { requestId: "req-1" },
+  get_audit_screenshot: { requestId: "req-1", image: "final" },
   find_audit: { host: "example.com" },
   search_divisions: { term: "verona" },
   find_scan: { place: "Verona" },
@@ -77,6 +78,11 @@ const ARGUMENTS: Record<McpToolName, Record<string, unknown>> = {
   compare_places: { placeA: "Verona", placeB: "Padova" },
   get_trend: { place: "Verona" },
   get_prices: {},
+  verify_domain: { domain: "example.com" },
+  check_domain: { domain: "example.com" },
+  list_domains: {},
+  get_vulnerabilities: { audit: "req-1" },
+  lookup_cve: { id: "CVE-2024-0001" },
   request_quote: { name: "Ada Rossi", email: "ada@example.com", message: "Please quote the fixes." },
 };
 

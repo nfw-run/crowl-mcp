@@ -61,6 +61,7 @@ vi.mock("../src/core/backend.js", async (importOriginal) => {
 const {
   startAudit,
   getAudit,
+  getAuditScreenshot,
   findAudit,
   getPrices,
   searchDivisions,
@@ -2104,5 +2105,657 @@ describe("what is sorted is sorted in English", () => {
     for (const file of files) {
       for (const match of readFileSync(file, "utf8").matchAll(/localeCompare\((?:[^()]|\([^()]*\))*\)/g)) expect(match[0], file.pathname).toMatch(/,\s*"en"\)$/);
     }
+  });
+});
+
+/* ---------- 1.14.0: the audit's business, place, benchmark, ranking, safety, screenshots ---------- */
+
+const { windowRows, humanizeCategory } = await import("../src/mcp/auditExtras.js");
+const sharp = (await import("sharp")).default;
+
+const scores = (n: number) => ({ performance: n, accessibility: n, bestPractices: n, seo: n, ai: n, security: 0 });
+const rowsOf = (count: number, selfRank: number) =>
+  Array.from({ length: count }, (_, i) => ({ rank: i + 1, self: i + 1 === selfRank, scores: scores(100 - i), total: (100 - i) * 5 }));
+
+describe("the ranking rows an assistant gets", () => {
+  it("keeps the top 5 and the site's two neighbours each side, in rank order, and shows the cut", () => {
+    const rows = windowRows(rowsOf(500, 300));
+    expect(rows.map((row) => row.rank)).toEqual([1, 2, 3, 4, 5, 298, 299, 300, 301, 302]);
+    expect(rows.filter((row) => row.self).map((row) => row.rank)).toEqual([300]);
+  });
+
+  it("does not repeat a row when the site is in the top 5, and keeps its neighbours", () => {
+    expect(windowRows(rowsOf(500, 3)).map((row) => row.rank)).toEqual([1, 2, 3, 4, 5]);
+    expect(windowRows(rowsOf(500, 6)).map((row) => row.rank)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  });
+
+  it("keeps a short table whole, and the last rows around the last site", () => {
+    expect(windowRows(rowsOf(4, 2))).toHaveLength(4);
+    expect(windowRows(rowsOf(500, 500)).map((row) => row.rank)).toEqual([1, 2, 3, 4, 5, 498, 499, 500]);
+  });
+
+  it("keeps rows that tie on a rank, each once", () => {
+    const tied = rowsOf(20, 9).map((row, i) => ({ ...row, rank: i < 12 ? 1 + Math.floor(i / 4) * 4 : row.rank }));
+    const out = windowRows(tied);
+    expect(out).toHaveLength(new Set(out).size);
+    expect(out.some((row) => row.self)).toBe(true);
+  });
+
+  it("writes an Overture id as words", () => {
+    expect(humanizeCategory("italian_restaurant")).toBe("Italian restaurant");
+  });
+});
+
+describe("get_audit, 1 December 2026 fields", () => {
+  const full = () =>
+    result({
+      classification: { primary: "italian_restaurant", secondary: ["pizza_restaurant"], source: "overture" },
+      nfwClassification: { homepage: [], requestedPage: [] },
+      location: {
+        precision: "point",
+        comune: "Verona",
+        provinceCode: "VR",
+        country: "IT",
+        division: { id: 7, name: "Verona" },
+        method: "overture",
+        sources: ["overture"],
+      },
+      benchmark: {
+        division: { id: 7, name: "Verona" },
+        auditedSites: 812,
+        scannerVersion: "1.2.0",
+        aiRulesVersion: "2.0.0",
+        computedAt: "2026-12-01T10:00:00.000Z",
+        areas: {
+          performance: { value: 80, percentile: 61.5, cityMedian: 72 },
+          accessibility: { value: 90, percentile: 70, cityMedian: 85 },
+          bestPractices: { value: 100, percentile: 90, cityMedian: 92 },
+          seo: { value: 95, percentile: 55, cityMedian: 92 },
+          ai: { value: 75.4, percentile: 40, cityMedian: 70 },
+          security: { value: 0, percentile: null, cityMedian: 0 },
+        },
+      },
+      ranking: {
+        category: { id: "italian_restaurant", label: "Italian restaurant" },
+        formula: "performance+accessibility+bestPractices+seo+ai+security",
+        computedAt: "2026-12-01T10:00:00.000Z",
+        city: { division: { id: 7, name: "Verona" }, rank: 300, of: 500, sincePrevious: 4, sinceFirst: -2, rows: rowsOf(500, 300), truncated: true },
+        nearby: { radiusKm: 10, rank: 2, of: 40, sincePrevious: null, sinceFirst: null, rows: rowsOf(40, 2), truncated: false },
+        country: { country: "IT", rank: 1200, of: 9000, sincePrevious: null, sinceFirst: null },
+      },
+      screenshots: {
+        thumbnails: [1, 2, 3].map((n) => ({ sha256: `t${n}`.padEnd(64, "0"), format: "avif" as const, bytes: 10, url: "x", timingMs: n * 300 })),
+        final: { sha256: "f".repeat(64), format: "avif", bytes: 10, url: "x", timingMs: 1200 },
+        fullPage: { sha256: "a".repeat(64), format: "avif", bytes: 10, url: "x", timingMs: null, width: 412, height: 3000 },
+      },
+    });
+  const history = [
+    { requestId: "req-1", slug: null, requestedAt: "2026-12-01T09:00:00.000Z", status: "succeeded" as const, scannerVersion: "1.2.0", scores: { ...scores(80), total: 400 } },
+    ...Array.from({ length: 7 }, (_, i) => ({
+      requestId: `old-${i}`,
+      slug: null,
+      requestedAt: `2026-11-${20 - i}T09:00:00.000Z`,
+      status: "succeeded" as const,
+      scannerVersion: "1.2.0",
+      scores: i === 1 ? null : { ...scores(70 + i), total: 350 + i },
+    })),
+  ];
+
+  it("never carries a coordinate, even when the backend sends one (location lat/lng, nearby center)", async () => {
+    const leaky = full() as Loose;
+    leaky.location = { ...leaky.location, lat: 45.4384, lng: 10.9916 };
+    leaky.ranking.nearby = { ...leaky.ranking.nearby, center: { lat: 45.4384, lng: 10.9916 }, lat: 45.4384, lng: 10.9916 };
+    dashboard(() => Response.json(scan({ status: "succeeded", scannerVersion: "1.2.0", result: leaky as never, history })));
+    const answer = (await getAudit({ requestId: "req-1" })) as Loose;
+    const json = JSON.stringify(answer);
+    for (const key of ["lat", "lng", "center", "latitude", "longitude"]) expect(json).not.toContain(`"${key}":`);
+    expect(json).not.toContain("45.4384");
+    expect(json).not.toContain("10.9916");
+  });
+
+  it("answers the business, the place, the city benchmark, the ranking, the earlier audits, the safety and the screenshots index", async () => {
+    dashboard(() => Response.json(scan({ status: "succeeded", scannerVersion: "1.2.0", result: full(), history })));
+    const answer = (await getAudit({ requestId: "req-1" })) as Loose;
+    expect(answer.business).toEqual({ category: { id: "italian_restaurant", label: "Italian restaurant" }, secondary: ["pizza_restaurant"], source: "overture" });
+    expect(answer.location).toEqual({ comune: "Verona", provinceCode: "VR", country: "IT", division: "Verona", precision: "point", method: "overture" });
+    expect(answer.benchmark).toMatchObject({
+      city: "Verona",
+      auditedSites: 812,
+      scannerVersion: "1.2.0",
+      aiRulesVersion: "2.0.0",
+      areas: { performance: { value: 80, percentile: 61.5, cityMedian: 72 }, ai: { value: 75.4, percentile: 40, cityMedian: 70 } },
+      meaning: expect.stringMatching(/our own scans[\s\S]*security/i),
+    });
+    expect(answer.benchmark.areas).not.toHaveProperty("security");
+    expect(answer.ranking.category).toEqual({ id: "italian_restaurant", label: "Italian restaurant" });
+    expect(answer.ranking.city).toMatchObject({ division: "Verona", rank: 300, of: 500, sincePrevious: 4, sinceFirst: -2, rowsShown: 10, truncated: true });
+    expect(answer.ranking.city.rows.map((row: Loose) => row.rank)).toEqual([1, 2, 3, 4, 5, 298, 299, 300, 301, 302]);
+    expect(answer.ranking.city.rows.find((row: Loose) => row.self)).toMatchObject({ rank: 300, total: expect.any(Number), scores: expect.any(Object) });
+    expect(answer.ranking.nearby).toMatchObject({ radiusKm: 10, rank: 2, of: 40, rowsShown: 5 });
+    expect(answer.ranking.country).toEqual({ country: "IT", rank: 1200, of: 9000, sincePrevious: null, sinceFirst: null });
+    expect(answer.ranking.meaning).toMatch(/anonymous/);
+    // No other business carries a name, a website or an id: a row is its rank, its total and its scores.
+    for (const row of answer.ranking.city.rows) expect(Object.keys(row).sort()).toEqual(["rank", "scores", "self", "total"]);
+    expect(answer.earlierAudits).toHaveLength(5);
+    expect(answer.earlierAudits.map((a: Loose) => a.requestId)).toEqual(["old-0", "old-1", "old-2", "old-3", "old-4"]);
+    expect(answer.earlierAudits[1].scores).toBeNull();
+    expect(answer.earlierAudits[0]).toMatchObject({ requestedAt: expect.any(String), status: "succeeded", scannerVersion: "1.2.0", scores: { total: 350 } });
+    expect(answer.safety).toMatchObject({ homepage: [], requestedPage: [], flagged: false });
+    expect(answer.screenshots).toMatchObject({ final: true, fullPage: { width: 412, height: 3000 }, filmstripFrames: 3, next: expect.stringContaining("get_audit_screenshot") });
+    expect(JSON.stringify(answer)).not.toContain("a".repeat(64));
+  });
+
+  it("answers null for each field an older audit lacks, and keeps the rest", async () => {
+    dashboard(() => Response.json(scan({ status: "succeeded", scannerVersion: "1.2.0", result: result() })));
+    const answer = (await getAudit({ requestId: "req-1" })) as Loose;
+    expect(answer).toMatchObject({ ok: true, business: null, location: null, benchmark: null, ranking: null, safety: null, screenshots: null, earlierAudits: [] });
+    expect(answer.lighthouse.performance).toBe(95);
+  });
+
+  it("has no category for `other`, and a flagged safety result", async () => {
+    dashboard(() =>
+      Response.json(
+        scan({ status: "succeeded", result: result({ classification: { primary: "other", secondary: [], source: "other" }, nfwClassification: { homepage: ["gambling"], requestedPage: null } }) }),
+      ),
+    );
+    const answer = (await getAudit({ requestId: "req-1" })) as Loose;
+    expect(answer.business).toEqual({ category: { id: null, label: null }, secondary: [], source: "other" });
+    expect(answer.safety).toMatchObject({ homepage: ["gambling"], requestedPage: null, flagged: true });
+  });
+});
+
+describe("get_audit_screenshot", () => {
+  const SHA = (c: string) => c.repeat(64);
+  const R2 = "https://acct.eu.r2.cloudflarestorage.com";
+  let calls: { url: string; headers: Headers }[];
+  const images = new Map<string, Buffer>();
+
+  beforeEach(async () => {
+    vi.stubEnv("R2_CROWL_AUDIT_SCREENSHOTS_URL", R2);
+    vi.stubEnv("R2_CROWL_AUDIT_SCREENSHOTS_BUCKET", "shots");
+    vi.stubEnv("R2_CROWL_AUDIT_SCREENSHOTS_R_ACCESS_KEY_ID", "AKIDTEST");
+    vi.stubEnv("R2_CROWL_AUDIT_SCREENSHOTS_R_SECRET_ACCESS_KEY", "secrettest");
+    images.clear();
+    // The real thing, small: an AVIF phone-width page (what the store holds), a final frame and three filmstrip frames.
+    const bands = Buffer.alloc(412 * 3000 * 3);
+    for (let y = 0; y < 3000; y++) for (let x = 0; x < 412 * 3; x++) bands[y * 412 * 3 + x] = (y >> 5) % 2 ? 230 : (x * 7 + y) % 256;
+    images.set(`screenshots/${SHA("a")}.avif`, await sharp(bands, { raw: { width: 412, height: 3000, channels: 3 } }).avif({ quality: 30, effort: 0 }).toBuffer());
+    const frame = (color: string) => sharp({ create: { width: 412, height: 915, channels: 3, background: color } }).avif({ quality: 30, effort: 0 }).toBuffer();
+    images.set(`screenshots/${SHA("f")}.avif`, await frame("#336699"));
+    images.set(`screenshots/${SHA("1")}.webp`, await sharp({ create: { width: 80, height: 180, channels: 3, background: "#ff0000" } }).webp().toBuffer());
+    images.set(`screenshots/${SHA("2")}.jpg`, await sharp({ create: { width: 80, height: 180, channels: 3, background: "#00ff00" } }).jpeg().toBuffer());
+    images.set(`screenshots/${SHA("3")}.png`, await sharp({ create: { width: 80, height: 180, channels: 3, background: "#0000ff" } }).png().toBuffer());
+  });
+
+  const withShots = (extra: Partial<PublicScanResult> = {}) =>
+    scan({
+      status: "succeeded",
+      result: result({
+        screenshots: {
+          thumbnails: [
+            { sha256: SHA("1"), format: "webp", bytes: 10, url: "x", timingMs: 300 },
+            { sha256: SHA("2"), format: "jpeg", bytes: 10, url: "x", timingMs: 600 },
+            { sha256: SHA("3"), format: "png", bytes: 10, url: "x", timingMs: 900 },
+          ],
+          final: { sha256: SHA("f"), format: "avif", bytes: 10, url: "x", timingMs: 1200 },
+          fullPage: { sha256: SHA("a"), format: "avif", bytes: 10, url: "x", timingMs: null, width: 412, height: 3000 },
+        },
+        ...extra,
+      }),
+    });
+
+  /** The dashboard answers the audit; the fake R2 answers a signed GET of `screenshots/<sha>.<ext>`, or 404. */
+  function fakeServices(audit: PublicScanResponse) {
+    calls = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const request = new Request(input as never, init);
+        calls.push({ url: request.url, headers: request.headers });
+        if (request.url.startsWith(R2)) {
+          const key = decodeURIComponent(new URL(request.url).pathname.replace(/^\/shots\//, ""));
+          const body = images.get(key);
+          return body ? new Response(new Uint8Array(body), { headers: { "Content-Type": "image/avif" } }) : new Response("nope", { status: 404 });
+        }
+        return Response.json(audit);
+      }),
+    );
+  }
+
+  type ImageAnswer = Loose & { images?: { data: string; mimeType: string }[] };
+  const shot = async (args: { image: "final" | "fullPage" | "filmstrip"; part?: number }) =>
+    (await getAuditScreenshot({ requestId: "req-1", ...args })) as ImageAnswer;
+  const dims = async (block: { data: string }) => {
+    const meta = await sharp(Buffer.from(block.data, "base64")).metadata();
+    return { format: meta.format, width: meta.width, height: meta.height };
+  };
+
+  it("says screenshots are not available when the store is not configured, without asking the dashboard", async () => {
+    vi.stubEnv("R2_CROWL_AUDIT_SCREENSHOTS_URL", "");
+    fakeServices(withShots());
+    expect(await shot({ image: "final" })).toMatchObject({ ok: false, error: expect.stringContaining("not available on this server") });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("returns the final frame as one WebP read from the bucket with a signed request", async () => {
+    fakeServices(withShots());
+    const answer = await shot({ image: "final" });
+    expect(answer).toMatchObject({ ok: true, requestId: "req-1", image: "final" });
+    expect(answer.images).toHaveLength(1);
+    expect(answer.images![0]!.mimeType).toBe("image/webp");
+    expect(await dims(answer.images![0]!)).toEqual({ format: "webp", width: 412, height: 915 });
+    const r2 = calls.find((call) => call.url.startsWith(R2))!;
+    expect(r2.url).toBe(`${R2}/shots/screenshots/${SHA("f")}.avif`);
+    expect(r2.headers.get("authorization")).toMatch(/^AWS4-HMAC-SHA256 Credential=AKIDTEST\/\d{8}\/auto\/s3\/aws4_request/);
+  });
+
+  it("cuts the full page into tiles of at most 1,200 px, and says which part and how many", async () => {
+    fakeServices(withShots());
+    const first = await shot({ image: "fullPage" });
+    expect(first).toMatchObject({ ok: true, part: 1, parts: 3, width: 412, height: 3000, next: expect.stringContaining("part 2") });
+    expect(await dims(first.images![0]!)).toEqual({ format: "webp", width: 412, height: 1200 });
+    const last = await shot({ image: "fullPage", part: 3 });
+    expect(last).toMatchObject({ part: 3, parts: 3 });
+    expect(last).not.toHaveProperty("next");
+    expect(await dims(last.images![0]!)).toEqual({ format: "webp", width: 412, height: 600 });
+    expect(await shot({ image: "fullPage", part: 4 })).toMatchObject({ ok: false, error: expect.stringContaining("3 parts") });
+  });
+
+  it("puts the filmstrip frames, of any stored format, side by side in one image", async () => {
+    fakeServices(withShots());
+    const answer = await shot({ image: "filmstrip" });
+    expect(answer).toMatchObject({ ok: true, frames: [{ timingMs: 300 }, { timingMs: 600 }, { timingMs: 900 }] });
+    expect(answer.images).toHaveLength(1);
+    const meta = await dims(answer.images![0]!);
+    expect(meta.height).toBeLessThanOrEqual(320);
+    expect(meta.width).toBeGreaterThan(300);
+    expect(meta.width).toBeLessThanOrEqual(1568);
+  });
+
+  it("withholds every image of a page the safety check flagged, and names the tags", async () => {
+    fakeServices(withShots({ nfwClassification: { homepage: [], requestedPage: ["gambling", "dating"] } }));
+    const answer = await shot({ image: "final" });
+    expect(answer).toMatchObject({ ok: false, error: expect.stringMatching(/gambling, dating.*withheld from assistants/) });
+    expect(answer.images).toBeUndefined();
+    expect(calls.some((call) => call.url.startsWith(R2))).toBe(false);
+  });
+
+  it("refuses like get_audit: a running audit, one without screenshots, a refused one, and an image gone from the store", async () => {
+    fakeServices(scan());
+    expect(await shot({ image: "final" })).toMatchObject({ ok: false, status: 409 });
+    fakeServices(scan({ status: "succeeded", result: result() }));
+    expect(await shot({ image: "final" })).toMatchObject({ ok: false, status: 404, error: expect.stringContaining("no screenshots") });
+    fakeServices(scan({ status: "failed", website: "https://refused.example", hidden: true, error: "x" } as never));
+    const refused = await shot({ image: "final" });
+    expect(refused).toMatchObject({ ok: false, error: expect.stringContaining("was not audited") });
+    expect(JSON.stringify(refused)).not.toContain("refused.example");
+    fakeServices(scan({ status: "succeeded", website: "https://optout.example", result: result() }));
+    expect(await shot({ image: "final" })).toMatchObject({ ok: false, error: expect.stringContaining("asked not to appear") });
+    images.clear();
+    fakeServices(withShots());
+    expect(await shot({ image: "final" })).toMatchObject({ ok: false, status: 404, error: expect.stringContaining("no longer in the store") });
+  });
+
+  it("is a read tool on /mcp that answers an image content block beside its text, with no bytes in the JSON", async () => {
+    fakeServices(withShots());
+    const call = await mcpHandler(
+      new Request("https://mcp.crowl.ai/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", ...AUTHORIZED },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "get_audit_screenshot", arguments: { requestId: "req-1", image: "fullPage", part: 2 } } }),
+      }),
+    );
+    const body = await call.json();
+    expect(body.result.isError).toBe(false);
+    const [text, image] = body.result.content;
+    expect(text.type).toBe("text");
+    expect(JSON.parse(text.text)).toMatchObject({ ok: true, part: 2, parts: 3 });
+    expect(text.text).not.toContain("images");
+    expect(image).toMatchObject({ type: "image", mimeType: "image/webp" });
+    expect(await dims(image)).toMatchObject({ format: "webp", height: 1200 });
+    expect(body.result.structuredContent).not.toHaveProperty("images");
+    expect(MCP_TOOLS.get_audit_screenshot.input).toHaveProperty("image");
+  });
+});
+
+const auditExtrasModule = await import("../src/mcp/auditExtras.js");
+const screenshotsModule = await import("../src/mcp/auditScreenshots.js");
+
+/* ---------- 1.14.0 review fixes: history order, truncated tables, image limits ---------- */
+
+describe("earlier audits, windowed rows and image limits (review fixes)", () => {
+  const { earlierAuditsOf } = auditExtrasModule;
+  const item = (id: string, day: number) => ({
+    requestId: id,
+    slug: null,
+    requestedAt: `2026-11-${String(day).padStart(2, "0")}T09:00:00.000Z`,
+    status: "succeeded" as const,
+    scannerVersion: "1.2.0",
+    scores: null,
+  });
+
+  it("lists only the audits before this one when this one is in the middle of the history (2026-12-01 review: newer ones were called earlier)", () => {
+    const history = [item("new-2", 28), item("new-1", 27), item("mid", 20), item("old-1", 15), item("old-2", 10)];
+    expect(earlierAuditsOf(history, "mid").map((a) => a.requestId)).toEqual(["old-1", "old-2"]);
+    expect(earlierAuditsOf(history, "new-2").map((a) => a.requestId)).toEqual(["new-1", "mid", "old-1", "old-2"]);
+    expect(earlierAuditsOf(history, "old-2")).toEqual([]);
+  });
+
+  it("shows the top 5 and the site only when a truncated table ends with the site far below it (ranks 497-498 are not its neighbours)", () => {
+    const best = rowsOf(499, 0);
+    const self = { rank: 3200, self: true, scores: scores(10), total: 50 };
+    expect(windowRows([...best, self], true).map((row) => row.rank)).toEqual([1, 2, 3, 4, 5, 3200]);
+    // Without the flag the same rows are contiguous by definition, as before.
+    expect(windowRows([...best, { ...self, rank: 500 }]).map((row) => row.rank)).toEqual([1, 2, 3, 4, 5, 498, 499, 500]);
+    // A truncated table whose site is inside the sent ranks keeps its true neighbours.
+    expect(windowRows(rowsOf(499, 300), true).map((row) => row.rank)).toEqual([1, 2, 3, 4, 5, 298, 299, 300, 301, 302]);
+  });
+
+  const shotOf = (sha256: string, format: string) => ({ sha256, format, bytes: 1, url: "x", timingMs: null }) as never;
+  const sourceNever = () => {
+    const calls: unknown[] = [];
+    return { calls, source: async (s: unknown) => (calls.push(s), { ok: false as const, error: "never" }) };
+  };
+
+  it("does not build a key or URL from a sha256 or format that is not valid", async () => {
+    const { renderScreenshot, screenshotKey } = screenshotsModule;
+    expect(screenshotKey({ sha256: "../../etc/passwd", format: "avif" })).toBeNull();
+    expect(screenshotKey({ sha256: "a".repeat(64), format: "gif" as never })).toBeNull();
+    expect(screenshotKey({ sha256: "A".repeat(64), format: "avif" })).toBeNull();
+    expect(screenshotKey({ sha256: "a".repeat(64), format: "jpeg" })).toBe(`screenshots/${"a".repeat(64)}.jpg`);
+    for (const bad of [shotOf("../x", "avif"), shotOf("a".repeat(64), "svg"), shotOf("a".repeat(64), undefined as never)]) {
+      const { calls, source } = sourceNever();
+      const out = await renderScreenshot({ thumbnails: [], final: bad, fullPage: null }, { image: "final", source });
+      expect(out).toMatchObject({ ok: false, status: 404, error: expect.stringContaining("not available") });
+      expect(calls).toHaveLength(0);
+    }
+  });
+
+  it("re-encodes an image whose base64 would pass the ceiling", async () => {
+    const { renderScreenshot, MAX_BASE64_CHARS } = screenshotsModule;
+    const noise = Buffer.alloc(1568 * 1500 * 3);
+    for (let i = 0; i < noise.length; i++) noise[i] = (Math.imul(i, 2654435761) >>> 13) & 255;
+    const png = await sharp(noise, { raw: { width: 1568, height: 1500, channels: 3 } }).png({ compressionLevel: 0 }).toBuffer();
+    expect(png.length).toBeLessThan(20 * 1024 * 1024);
+    const out = await renderScreenshot(
+      { thumbnails: [], final: shotOf("b".repeat(64), "png"), fullPage: null },
+      { image: "final", source: async () => ({ ok: true, bytes: png }) },
+    );
+    expect(out.ok).toBe(true);
+    if (out.ok) expect(out.images[0]!.data.length).toBeLessThanOrEqual(MAX_BASE64_CHARS);
+  }, 60_000);
+
+  it("reads at most the cap of a body and stops reading past it, whatever the API said the size was", async () => {
+    const { readCapped } = screenshotsModule;
+    let pulled = 0;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled++;
+        controller.enqueue(new Uint8Array(1024 * 1024));
+      },
+    });
+    expect(await readCapped(new Response(endless), 5 * 1024 * 1024)).toBeNull();
+    expect(pulled).toBeLessThan(20);
+    expect((await readCapped(new Response(new Uint8Array(1000)), 5000))!.length).toBe(1000);
+    expect(await readCapped(new Response("x", { headers: { "content-length": "99999999" } }), 5000)).toBeNull();
+    const out = await screenshotsModule.renderScreenshot(
+      { thumbnails: [], final: shotOf("c".repeat(64), "png"), fullPage: null },
+      { image: "final", source: async () => ({ ok: true, bytes: Buffer.alloc(screenshotsModule.MAX_SOURCE_BYTES + 1) }) },
+    );
+    expect(out).toMatchObject({ ok: false, status: 413 });
+  });
+
+  it("answers busy instead of queueing without limit, and serves the waiting one once a render ends", async () => {
+    const { renderScreenshot, MAX_CONCURRENT_RENDERS } = screenshotsModule;
+    const png = await sharp({ create: { width: 40, height: 40, channels: 3, background: "#123456" } }).png().toBuffer();
+    const release: (() => void)[] = [];
+    const slow = () => new Promise<{ ok: true; bytes: Buffer }>((resolve) => release.push(() => resolve({ ok: true, bytes: png })));
+    const screenshots = { thumbnails: [], final: shotOf("d".repeat(64), "png"), fullPage: null };
+    const running = Array.from({ length: MAX_CONCURRENT_RENDERS }, () => renderScreenshot(screenshots, { image: "final", source: slow }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(await renderScreenshot(screenshots, { image: "final", source: slow, waitMs: 30 })).toMatchObject({ ok: false, status: 503, error: expect.stringContaining("try again") });
+    const waiting = renderScreenshot(screenshots, { image: "final", source: async () => ({ ok: true, bytes: png }), waitMs: 5000 });
+    release.shift()!();
+    expect((await waiting).ok).toBe(true);
+    release.forEach((r) => r());
+    expect((await Promise.all(running)).every((r) => r.ok)).toBe(true);
+  });
+
+  it("refuses an image of more pixels than the limit instead of decoding it", async () => {
+    const { renderScreenshot } = screenshotsModule;
+    const huge = await sharp({ create: { width: 8000, height: 7000, channels: 3, background: "#ffffff" } }).png().toBuffer();
+    const out = await renderScreenshot(
+      { thumbnails: [], final: null, fullPage: { ...(shotOf("e".repeat(64), "png") as object), width: 8000, height: 7000 } as never },
+      { image: "fullPage", source: async () => ({ ok: true, bytes: huge }) },
+    );
+    expect(out).toMatchObject({ ok: false, error: expect.stringContaining("could not be decoded") });
+  }, 60_000);
+
+  it("states that images are withheld only when a tag was found", async () => {
+    expect(auditExtrasModule.safetyOf({ homepage: null, requestedPage: null })!.meaning).toMatch(/only when flagged is true/);
+    expect(MCP_TOOLS.get_audit_screenshot.description).toMatch(/withheld only when a tag was found/);
+  });
+});
+
+describe("domains and known vulnerabilities (verify_domain, check_domain, list_domains, get_vulnerabilities, lookup_cve)", () => {
+  const tools = () => import("../src/mcp/tools.js");
+  const DOMAIN_ID = "6f1d2c3b-4a59-4e8b-9c10-aabbccddeeff";
+  const domain = (overrides: Record<string, unknown> = {}) => ({
+    id: DOMAIN_ID,
+    domain: "example.com",
+    status: "pending",
+    record: { type: "TXT", name: "_nfw-verification.example.com", value: `nfw-domain-verification=${"a".repeat(64)}` },
+    createdAt: "2026-12-02T10:00:00.000Z",
+    verifiedAt: null,
+    lastCheckedAt: null,
+    lastError: null,
+    ...overrides,
+  });
+  const USER = { relayAs: "user:11111111-2222-4333-8444-555555555555" };
+  const signIn = () =>
+    Response.json({ ok: false, error: "sign in to an NFW account to verify domains and see known vulnerabilities", code: "sign_in_required" }, { status: 403 });
+
+  it("verify_domain relays the caller, posts the domain and answers with the record and the next step", async () => {
+    const { verifyDomain } = await tools();
+    const calls = dashboard(() => Response.json({ ok: true, domain: domain() }, { status: 201 }));
+    const answer = await verifyDomain({ domain: "example.com" }, USER);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe(`${DASHBOARD_API_URL}/domains`);
+    expect(calls[0].init?.method).toBe("POST");
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ domain: "example.com" });
+    expect(headerOf(calls[0], "Authorization")).toBe("Bearer backend-token");
+    expect(headerOf(calls[0], "X-NFW-Client-IP")).toBe(USER.relayAs);
+    expect(answer).toMatchObject({
+      ok: true,
+      alreadyAdded: false,
+      domain: { status: "pending", record: { type: "TXT", name: "_nfw-verification.example.com" } },
+      covers: expect.stringContaining("subdomains"),
+      next: expect.stringContaining("check_domain"),
+    });
+  });
+
+  it("verify_domain says a verified domain needs nothing, and that the same domain added again is the same row", async () => {
+    const { verifyDomain } = await tools();
+    dashboard(() => Response.json({ ok: true, domain: domain({ status: "verified" }) }, { status: 200 }));
+    expect(await verifyDomain({ domain: "example.com" }, USER)).toMatchObject({ ok: true, alreadyAdded: true, next: expect.stringContaining("verified") });
+  });
+
+  it("answers sign_in_required in words, for the backend's refusal and for a call with nobody to relay for", async () => {
+    const tools_ = await tools();
+    dashboard(signIn);
+    const refused = await tools_.verifyDomain({ domain: "example.com" }, { relayAs: `key:${KEY_A}` });
+    expect(refused).toMatchObject({ ok: false, status: 403, code: "sign_in_required", error: expect.stringMatching(/Sign in to an NFW account/), hint: expect.stringContaining("API key") });
+    for (const run of [
+      () => tools_.listDomains({}, { relayAs: "" }),
+      () => tools_.checkDomain({ domain_id: DOMAIN_ID }, { relayAs: "" }),
+      () => tools_.getVulnerabilities({ audit: "abc" }, { relayAs: "" }),
+    ]) {
+      const calls = dashboard(signIn);
+      expect(await run()).toMatchObject({ ok: false, code: "sign_in_required" });
+      expect(calls).toHaveLength(0);
+    }
+  });
+
+  it("list_domains reads the account's domains", async () => {
+    const { listDomains } = await tools();
+    const calls = dashboard(() => Response.json({ ok: true, domains: [domain(), domain({ id: "x", domain: "b.example", status: "verified" })] }));
+    const answer = await listDomains({}, USER);
+    expect(calls[0].url).toBe(`${DASHBOARD_API_URL}/domains`);
+    expect(calls[0].init?.method).toBe("GET");
+    expect(headerOf(calls[0], "X-NFW-Client-IP")).toBe(USER.relayAs);
+    expect(answer).toMatchObject({ ok: true, count: 2 });
+  });
+
+  it("check_domain checks by id, and resolves a name through the list", async () => {
+    const { checkDomain } = await tools();
+    const byId = dashboard(() => Response.json({ ok: true, domain: domain({ status: "verified", verifiedAt: "2026-12-02T11:00:00.000Z" }) }));
+    expect(await checkDomain({ domain_id: DOMAIN_ID }, USER)).toMatchObject({ ok: true, domain: { status: "verified" }, next: expect.stringContaining("get_vulnerabilities") });
+    expect(byId[0].url).toBe(`${DASHBOARD_API_URL}/domains/${DOMAIN_ID}/check`);
+    expect(byId[0].init?.method).toBe("POST");
+
+    const calls: Call[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push({ url: String(url), init });
+        return String(url).endsWith("/check") ? Response.json({ ok: true, domain: domain() }) : Response.json({ ok: true, domains: [domain()] });
+      }),
+    );
+    expect(await checkDomain({ domain: "https://Example.com/shop" }, USER)).toMatchObject({ ok: true, domain: { status: "pending" } });
+    expect(calls.map((call) => call.url)).toEqual([`${DASHBOARD_API_URL}/domains`, `${DASHBOARD_API_URL}/domains/${DOMAIN_ID}/check`]);
+    expect(await checkDomain({ domain: "other.org" }, USER)).toMatchObject({ ok: false, status: 404 });
+    expect(await checkDomain({}, USER)).toMatchObject({ ok: false, status: 400 });
+  });
+
+  it("check_domain passes the 429 through with its wait", async () => {
+    const { checkDomain } = await tools();
+    dashboard(() =>
+      Response.json({ ok: false, error: "too many checks", code: "rate_limited", retryAfterSeconds: 42 }, { status: 429, headers: { "Retry-After": "42" } }),
+    );
+    expect(await checkDomain({ domain_id: DOMAIN_ID }, USER)).toMatchObject({ ok: false, status: 429, code: "rate_limited", retryAfterSeconds: 42, hint: expect.stringContaining("retryAfterSeconds") });
+  });
+
+  it("get_vulnerabilities relays the caller, takes an id, a slug or a report address, and passes the backend summary through", async () => {
+    const { getVulnerabilities } = await tools();
+    const cve = (id: string, match: string, kev = false) => ({
+      id, title: null, severity: "high", cvss: 8.1, vector: null, kev, exploited: kev, fixedIn: ["6.4.3"], match, reason: "r", publishedAt: null, url: `https://cve.now/${id}`,
+    });
+    const stats = (total: number, kev = 0) => ({ total, kev, exploited: kev, bySeverity: { critical: 0, high: total, medium: 0, low: 0, none: 0 } });
+    const summary = {
+      technologies: 2, withVersion: 1, withoutVersion: 1, mapped: 2,
+      affected: stats(1, 1), possible: stats(1), unversioned: stats(400),
+    };
+    const body = {
+      ok: true,
+      audit: { id: "req-1", slug: "example.com-05-10-2026", website: "https://example.com/", scannedAt: "2026-12-02T10:00:00.000Z" },
+      summary,
+      technologies: [
+        {
+          name: "WordPress", version: "6.4.1", versionDetected: true, order: "risk", categories: ["CMS"], cpe: "wordpress:wordpress",
+          cves: [cve("CVE-2024-1", "affected", true), cve("CVE-2024-2", "possible")], total: 2, counts: { critical: 0, high: 2, medium: 0, low: 0, none: 0 },
+          affected: 1, possible: 1, kev: 1, exploited: 1,
+        },
+        {
+          name: "jQuery", version: null, versionDetected: false, order: "published", categories: ["JavaScript libraries"], cpe: "jquery:jquery",
+          cves: [cve("CVE-2025-9", "possible")], total: 400, counts: { critical: 0, high: 400, medium: 0, low: 0, none: 0 },
+          affected: 0, possible: 400, kev: 0, exploited: 0,
+        },
+      ],
+      dataAsOf: "2026-12-02T09:00:00.000Z",
+      attribution: "CVE data from the CVE Program.",
+    };
+    const calls = dashboard(() => Response.json(body));
+    const answer = await getVulnerabilities({ audit: "https://www.nfw.run/en/audit/example.com-05-10-2026?token=hid%20den" }, USER);
+    expect(calls[0].url).toBe(`${DASHBOARD_API_URL}/public-scans/example.com-05-10-2026/vulnerabilities?token=hid%20den`);
+    expect(headerOf(calls[0], "X-NFW-Client-IP")).toBe(USER.relayAs);
+    expect(answer).toMatchObject({
+      ok: true,
+      summary,
+      technologies: [{ name: "WordPress", order: "risk" }, { name: "jQuery", versionDetected: false, order: "published" }],
+      attribution: "CVE data from the CVE Program.",
+      caveat: expect.stringContaining("could not be confirmed"),
+    });
+    expect((answer as { caveat: string }).caveat).toContain("not findings for this site");
+    expect((answer as { caveat: string }).caveat).toContain("20 newest");
+    await getVulnerabilities({ audit: "req-1" }, USER);
+    expect(calls[1].url).toBe(`${DASHBOARD_API_URL}/public-scans/req-1/vulnerabilities`);
+  });
+
+  it("get_vulnerabilities summary_only asks for ?summary=1 (with the token kept) and answers only the audit and the summary", async () => {
+    const { getVulnerabilities } = await tools();
+    const empty = { total: 0, kev: 0, exploited: 0, bySeverity: { critical: 0, high: 0, medium: 0, low: 0, none: 0 } };
+    const summary = { technologies: 3, withVersion: 2, withoutVersion: 1, mapped: 3, affected: empty, possible: empty, unversioned: empty };
+    const calls = dashboard(() =>
+      Response.json({ ok: true, audit: { id: "req-1", slug: null, website: "https://example.com/", scannedAt: null }, summary, dataAsOf: null, attribution: "a" }),
+    );
+    const answer = await getVulnerabilities({ audit: "req-1", summary_only: true }, USER);
+    expect(calls[0].url).toBe(`${DASHBOARD_API_URL}/public-scans/req-1/vulnerabilities?summary=1`);
+    expect(answer).toMatchObject({ ok: true, summary, caveat: expect.stringContaining("not findings for this site") });
+    expect(answer).not.toHaveProperty("technologies");
+    await getVulnerabilities({ audit: "req-1", token: "hid den", summary_only: true }, USER);
+    expect(calls[1].url).toBe(`${DASHBOARD_API_URL}/public-scans/req-1/vulnerabilities?token=hid%20den&summary=1`);
+  });
+
+  it("get_vulnerabilities turns domain_not_verified into a way forward, and passes not_ready through", async () => {
+    const { getVulnerabilities } = await tools();
+    dashboard(() =>
+      Response.json({ ok: false, error: "verify the domain first", code: "domain_not_verified", domain: "example.com", hint: "Add the TXT record." }, { status: 403 }),
+    );
+    expect(await getVulnerabilities({ audit: "req-1" }, USER)).toMatchObject({
+      ok: false,
+      status: 403,
+      code: "domain_not_verified",
+      domain: "example.com",
+      hint: "Add the TXT record.",
+      next: expect.stringMatching(/verify_domain with domain "example\.com".*check_domain/),
+    });
+    dashboard(() => Response.json({ ok: false, error: "not finished", code: "not_ready" }, { status: 409 }));
+    expect(await getVulnerabilities({ audit: "req-1" }, USER)).toMatchObject({ ok: false, status: 409, code: "not_ready", hint: expect.stringContaining("get_audit") });
+  });
+
+  it("lookup_cve is public: no token, no caller sent, and a bad id never reaches the backend", async () => {
+    const { lookupCve } = await tools();
+    const calls = dashboard(() => Response.json({ ok: true, cve: { id: "CVE-2024-0001", title: "t" }, attribution: "a" }));
+    expect(await lookupCve({ id: "cve-2024-0001" })).toMatchObject({ ok: true, cve: { id: "CVE-2024-0001" } });
+    expect(calls[0].url).toBe(`${DASHBOARD_API_URL}/cves/CVE-2024-0001`);
+    expect(headerOf(calls[0], "Authorization")).toBeNull();
+    expect(headerOf(calls[0], "X-NFW-Client-IP")).toBeNull();
+    expect(await lookupCve({ id: "nonsense" })).toMatchObject({ ok: false, status: 400 });
+    expect(await lookupCve({})).toMatchObject({ ok: false, status: 400 });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("lookup_cve by technology sends tech, version and limit, and passes a 404 through", async () => {
+    const { lookupCve } = await tools();
+    const calls = dashboard(() => Response.json({ ok: true, name: "WordPress", version: "6.4.1", categories: [], cpe: null, cves: [], total: 0, counts: {}, dataAsOf: null, attribution: "a" }));
+    expect(await lookupCve({ tech: "WordPress", version: "6.4.1", limit: 5 })).toMatchObject({ ok: true, name: "WordPress", caveat: expect.any(String) });
+    const versionless = await lookupCve({ tech: "WordPress" });
+    expect(calls[1].url).toBe(`${DASHBOARD_API_URL}/cves?tech=WordPress`);
+    expect((versionless as { caveat: string }).caveat).toContain("20 newest");
+    expect(calls[0].url).toBe(`${DASHBOARD_API_URL}/cves?tech=WordPress&version=6.4.1&limit=5`);
+    expect(headerOf(calls[0], "X-NFW-Client-IP")).toBeNull();
+    dashboard(() => Response.json({ ok: false, error: "not found", code: "not_found" }, { status: 404 }));
+    expect(await lookupCve({ id: "CVE-1999-9999" })).toMatchObject({ ok: false, status: 404 });
+  });
+
+  it("annotates the new tools: only the domain writers write, only check_domain reaches outside", async () => {
+    const { toolAnnotations } = await import("../src/mcp/definitions.js");
+    expect(toolAnnotations("verify_domain")).toMatchObject({ readOnlyHint: false, destructiveHint: false, openWorldHint: false });
+    expect(toolAnnotations("check_domain")).toMatchObject({ readOnlyHint: false, destructiveHint: false, openWorldHint: true });
+    for (const name of ["list_domains", "get_vulnerabilities", "lookup_cve"] as const) {
+      expect(toolAnnotations(name)).toMatchObject({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
+    }
+  });
+});
+
+// 2026-12-02, docs audit: lookup_cve took a version of up to 100 characters while the backend's GET /cves answers
+// 400 above 50, so an assistant could send one the backend always refused.
+describe("lookup_cve input matches the backend's limits", () => {
+  it("refuses a version longer than 50 characters before calling the backend", async () => {
+    const { MCP_TOOLS } = await import("../src/mcp/definitions.js");
+    const { z } = await import("zod");
+    const input = z.object(MCP_TOOLS.lookup_cve.input);
+    expect(input.safeParse({ tech: "WordPress", version: "1".repeat(50) }).success).toBe(true);
+    expect(input.safeParse({ tech: "WordPress", version: "1".repeat(51) }).success).toBe(false);
   });
 });

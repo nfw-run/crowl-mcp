@@ -3,7 +3,7 @@
 The MCP server of Crowl, by [NFW Web Studio](https://www.nfw.run), a web studio in Verona, Italy. Crowl is the free website audit the studio runs on its own clients' sites, and the monthly State of the Web data (every business website of a city, measured), as tools an AI assistant can call. There is no pro version: everything the scanner measures is in the free answer.
 
 - **Public address:** `https://mcp.crowl.ai` (Streamable HTTP, stateless, JSON answers), served by nginx straight to this server. It also serves the OAuth discovery documents (the protected resource metadata, `/.well-known/oauth-protected-resource`) and its server card (`/.well-known/mcp/server-card.json`).
-- **Version:** 1.13.3 (the `version` of `package.json`, the one place it is written).
+- **Version:** 1.14.0 (the `version` of `package.json`, the one place it is written).
 - **Source of truth:** the website. The tools, their descriptions and their answers are the website's, ported here as they were; its texts, prices and methodology are read from it at runtime (see "Content documents"); which sites opted out is the backend's to say (see "Opt out").
 
 The scanner measures the home page only, and the AI Crawlability Score is NFW Web Studio's own measure, not an industry standard. The server's `get_methodology` tool says what the figures do not measure.
@@ -33,7 +33,8 @@ Help: <https://www.nfw.run/account/support> or support@nfw.run.
 | Tool | What it does |
 | --- | --- |
 | `start_audit` | Queues a free audit of a website's home page and returns a request id. |
-| `get_audit` | Reads an audit: the Lighthouse scores, the AI Crawlability Score point by point, every check with its fix, what the site runs on, and the detail of each check. |
+| `get_audit` | Reads an audit: the Lighthouse scores, the AI Crawlability Score point by point, every check with its fix, what the site runs on, the detail of each check, and (for audits from 1 December 2026) the business category, the place, how the site compares with our own scans of its city's business websites, its ranking among the businesses of its category, earlier audits of the page, safety tags and an index of its screenshots. |
+| `get_audit_screenshot` | Returns a screenshot of an audit (`final`, `fullPage` in parts of at most 1,200 px, or a `filmstrip` of the load) as WebP images, read from the private screenshot store. Withheld when the page was flagged by the safety check. |
 | `run_check` | Runs one single check of one page (spam lists, certificate, structured data, llms.txt, robots.txt and sitemap, redirects, meta tags, speed, technologies, broken links). |
 | `get_check` | Reads a single check started with `run_check`. |
 | `find_audit` | Finds the latest public audit of a site by its host. |
@@ -48,8 +49,15 @@ Help: <https://www.nfw.run/account/support> or support@nfw.run.
 | `get_methodology` | How the State of the Web is measured, with its sources and limits. |
 | `get_prices` | NFW Web Studio's starting prices. |
 | `request_quote` | Passes a person's request to be contacted or quoted, only after their explicit consent. |
+| `verify_domain` | Starts verifying a domain you own (needs an NFW account): returns the DNS TXT record to publish. A verified root domain covers its subdomains. |
+| `check_domain` | Reads the DNS now and returns the domain's status (pending, verified or lost); takes the domain's id or name. |
+| `list_domains` | Lists the account's domains with their status and TXT record. |
+| `get_vulnerabilities` | For the verified owner of an audited site (needs an NFW account): the detected technologies and versions with their known CVEs (severity, affected or possible, known exploited, fixed versions), led by a `summary` of counts over every match. Input: `audit` (request id, slug or report address), `token?` (hidden audits), `summary_only?` (only the audit and the `summary`, no per-technology lists). |
+| `lookup_cve` | Public: one CVE by `id`, or the known CVEs of a technology by `tech` (and `version?`, `limit?`, default 25, at most 100). Without a version no match can be confirmed: the answer is the 20 newest CVEs of the product (order published), all "possible", not findings. |
 
 The authoritative list, with every description and input schema, is `src/mcp/definitions.ts`; a test keeps this table in step with it. The server also offers five prompts (`audit_my_site`, `explain_a_city_report`, `pitch_a_sector`, `compare_two_places`, `how_far_can_i_trust_this`) and the methodology as resources (`nfw://methodology`, `nfw://methodology/data-source`, `nfw://methodology/layers`, `nfw://methodology/ai-crawlability-score`, `nfw://methodology/limits`).
+
+**Domains and known vulnerabilities.** `verify_domain`, `check_domain`, `list_domains` and `get_vulnerabilities` need an NFW account: each relays the caller to the backend as `X-NFW-Client-IP: key:<id>` or `user:<id>` (the introspection's `relayAs`), and the backend refuses a call with no account (an anonymous API key included) with `sign_in_required` (403). `get_vulnerabilities` also needs a verified domain covering the audited site, otherwise `domain_not_verified` (403, naming the domain to verify; the answer's `next` says to call `verify_domain`, publish the TXT record, `check_domain`, then ask again); an audit that has not finished answers `not_ready` (409); a limit answers `rate_limited` (429, with `retryAfterSeconds`: a domain is checked once a minute, an account 30 times an hour; an account holds at most 20 domains, `too_many_domains`). `lookup_cve` is public: it relays nobody and its answers are kept for 10 minutes, the same for everyone. Annotations: `verify_domain` and `check_domain` are not read only (they change the account's domains), none is destructive, and `check_domain` is open world (it reads the domain's DNS) as are `start_audit` and `run_check`; `get_vulnerabilities`, `list_domains` and `lookup_cve` are read only and closed world.
 
 We do not sell data to third parties: not the audits you request, not quote requests, not accounts or API keys. Everything is stored on our servers in the European Union.
 
@@ -81,11 +89,12 @@ Copy `.env.example` to `.env`. Node 20.20 or later, or 22.22 or later (the PostH
 | `HOST` | `127.0.0.1` | Where the server listens. Keep it on localhost behind a reverse proxy. |
 | `PORT` | `3100` | The port. |
 | `BACKEND_URL` | `https://dashboard.nfw.run` | The dashboard the audits, scans and credential checks go to. |
-| `MCP_SERVER_API_TOKEN` | none | The server's own backend token: a dedicated token accepted only on the introspection, public scans, tools, contact leads and opt out check routes. There is no fallback to any other token. Without it credentials cannot be checked. The client address the server relays is only ever `key:<id>` or `user:<id>`. |
+| `MCP_SERVER_API_TOKEN` | none | The server's own backend token: a dedicated token accepted only on the introspection, public scans, tools, domains, vulnerabilities, CVE, contact leads and opt out check routes. There is no fallback to any other token. Without it credentials cannot be checked. The client address the server relays is only ever `key:<id>` or `user:<id>`. |
 | `PUBLIC_ORIGIN` | `https://mcp.crowl.ai` | This server's public origin, no trailing slash. The resource is `PUBLIC_ORIGIN` itself, the endpoint is the host root; the 401 challenge, the metadata and the server card use it. |
 | `OPENAI_APPS_CHALLENGE` | none | Optional: the value OpenAI gives to verify the domain for apps. Served as plain text at `/.well-known/openai-apps-challenge`; a JSON 404 while unset. |
 | `NFW_OAUTH_ISSUER` | `https://auth.nfw.run/account` | The authorization server the protected resource metadata names. |
 | `MCP_CONTENT_BASE_URL` | `https://www.nfw.run` | Where the content documents are read from. |
+| `R2_CROWL_AUDIT_SCREENSHOTS_URL`, `R2_CROWL_AUDIT_SCREENSHOTS_BUCKET`, `R2_CROWL_AUDIT_SCREENSHOTS_R_ACCESS_KEY_ID`, `R2_CROWL_AUDIT_SCREENSHOTS_R_SECRET_ACCESS_KEY` | none | Optional: the private Cloudflare R2 bucket of the audits' screenshots, read over its S3 API (the account's endpoint, the bucket, and a read-only token scoped to it; signed with `aws4fetch`, region `auto`, objects `screenshots/<sha256>.<avif\|webp\|jpg\|png>`). Images are decoded and re-encoded as WebP with `sharp` (a native dependency installed by `npm ci`). Without them `get_audit_screenshot` answers that screenshots are not available on this server. |
 | `MAX_CONNECTIONS` | `1024` | Most connections open at once; beyond it a connection is refused at the socket. |
 | `POSTHOG_PROJECT_TOKEN`, `POSTHOG_HOST` | none | Optional: PostHog MCP analytics and the server's warnings (see "Analytics and warnings"). Anonymous: no session, no person profile, no IP, never a tool's arguments or answer. |
 | `MCP_DEBUG` | none | Set to `1` for local work: prints the details of warnings to stderr. Leave it unset on a server: the process prints nothing. |
@@ -124,7 +133,7 @@ npm run build
 node --env-file=.env dist/main.js
 ```
 
-`npm run dev` runs the source with `tsx watch`. The server answers only `/` (the endpoint), `GET /healthz` (`{"ok":true,"version":"1.13.3"}`), the OAuth discovery documents and the server card; the other discovery paths the authorization server owns (`/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration`, `/mcp/.well-known/openid-configuration`, `/register`) and everything else, including the old `/mcp` (a JSON 404 naming the root endpoint, no redirect), are a JSON 404, and a request body over 1 MB is a 413. A call is checked for its credential before its body is read, a call that runs past 120 seconds (`DEADLINE_MS`; nginx waits 135) is stopped and answered as a JSON-RPC error, and every answer carries `Cache-Control: no-store`, except the public discovery documents, which carry their own. A `GET` asking for an event stream is a 405 with `Allow: POST`: no standalone stream is offered. The process prints nothing in normal operation (see "Analytics and warnings").
+`npm run dev` runs the source with `tsx watch`. The server answers only `/` (the endpoint), `GET /healthz` (`{"ok":true,"version":"1.14.0"}`), the OAuth discovery documents and the server card; the other discovery paths the authorization server owns (`/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration`, `/mcp/.well-known/openid-configuration`, `/register`) and everything else, including the old `/mcp` (a JSON 404 naming the root endpoint, no redirect), are a JSON 404, and a request body over 1 MB is a 413. A call is checked for its credential before its body is read, a call that runs past 120 seconds (`DEADLINE_MS`; nginx waits 135) is stopped and answered as a JSON-RPC error, and every answer carries `Cache-Control: no-store`, except the public discovery documents, which carry their own. A `GET` asking for an event stream is a 405 with `Allow: POST`: no standalone stream is offered. The process prints nothing in normal operation (see "Analytics and warnings").
 
 You do not need to run it yourself to use it: connect to `https://mcp.crowl.ai` (see "Connect"). The server needs NFW's backend to answer, so a copy of your own is mostly useful for reading or testing the code.
 

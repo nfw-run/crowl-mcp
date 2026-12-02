@@ -20,7 +20,7 @@ module.exports = {
       restart_delay: 2000,
       // Let a call that is waiting on the dashboard (up to 120 seconds, `DEADLINE_MS`) finish before a reload stops the process.
       kill_timeout: 125000,
-      max_memory_restart: "400M",
+      max_memory_restart: "600M",
       // The server writes nothing to stdout or stderr in normal operation (see README.md, "Analytics and warnings"), and what
       // it does not write must not pile up on disk: stdout is /dev/null. stderr is a real file, because the only
       // thing that ever reaches it is a fatal error that stops the process at start (`main.ts`): a line or two,

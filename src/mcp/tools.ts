@@ -26,7 +26,13 @@ import {
   DASHBOARD_API_URL,
   fetchAiCrawlabilityScoreRules,
   type AiCheckKey,
+  type AccountErrorResponse,
   type AiCrawlabilityScoreResult,
+  type CveListResponse,
+  type CveResponse,
+  type Domain,
+  type DomainsResponse,
+  type VulnerabilitiesResponse,
   type AuditToolCheckResponse,
   type AuditToolCreateResponse,
   type AuditToolId,
@@ -42,6 +48,9 @@ import {
   type ScanWithStats,
 } from "../core/dashboardApi.js";
 import { contactsSection } from "../core/auditContacts.js";
+import { auditExtrasOf, flaggedTags } from "./auditExtras.js";
+import { renderScreenshot, type ImageBlock, type ScreenshotKind } from "./auditScreenshots.js";
+import { screenshotConfig, screenshotSource } from "../core/screenshotStore.js";
 import type { BreakdownKind, PlaceMetric, ScanSection } from "./definitions.js";
 import { COMPARISON_TOLERANCE } from "../core/scanFormat.js";
 import { reportPath, SCAN_REVALIDATE_SECONDS, scanPath, scanSlug, scanVersion } from "../core/scans.js";
@@ -432,10 +441,12 @@ function contactsBlockOf(result: Parameters<typeof mainPageOf>[0], locale: Local
   };
 }
 
-export async function getAudit(
-  { requestId, locale = "en" }: { requestId: string; locale?: Locale },
-  context?: ToolContext,
-) {
+/**
+ * Reads an audit from the dashboard as the caller: the refusals (an unknown
+ * request, a limit, a site that opted out, an audit the content policy refused)
+ * are answered the same for `get_audit` and `get_audit_screenshot`.
+ */
+async function readAudit(requestId: string, context?: ToolContext): Promise<{ data: PublicScanResponse } | ToolError> {
   let response: Response;
   try {
     response = await dashboardFetch(`${DASHBOARD_API_URL}/public-scans/${encodeURIComponent(requestId)}`, {
@@ -450,6 +461,16 @@ export async function getAudit(
   if (await isOptedOut(data.website)) return OPTED_OUT;
   // Refused by the content policy: say it was not audited, without the site.
   if (data.hidden) return notAudited(await siteInfo());
+  return { data };
+}
+
+export async function getAudit(
+  { requestId, locale = "en" }: { requestId: string; locale?: Locale },
+  context?: ToolContext,
+) {
+  const read = await readAudit(requestId, context);
+  if ("ok" in read) return read;
+  const { data } = read;
 
   const base = {
     ok: true as const,
@@ -515,8 +536,63 @@ export async function getAudit(
     contacts: contactsBlockOf(result, locale),
     /** Each check's own report (llms.txt, structured data, meta tags, robots.txt and sitemap, redirects, certificate, spam lists, server response time, technologies), as the single check tools give it; null when the dashboard sent none. */
     checkDetails: checkDetailsOf(data.toolReports),
+    /** The business category, place, city benchmark, local ranking, earlier audits, safety tags and screenshot index; each null on an audit that has none. */
+    ...auditExtrasOf(data.result, data.history, data.requestId),
     reportUrl: auditUrl(site, data.slug, locale),
     contact: contactFor(site, locale),
+  };
+}
+
+/* ---------- get_audit_screenshot ---------- */
+
+const SCREENSHOTS_UNAVAILABLE: ToolError = {
+  ok: false,
+  status: 501,
+  error: "Screenshots are not available on this server.",
+};
+
+/**
+ * A screenshot of an audit, as image blocks (`images`, which the server turns
+ * into MCP `image` content and leaves out of the JSON text). The audit is read
+ * as `get_audit` reads it, with the same refusals; a page the safety check
+ * flagged returns no image at all.
+ */
+export async function getAuditScreenshot(
+  { requestId, image, part }: { requestId: string; image: ScreenshotKind; part?: number; locale?: Locale },
+  context?: ToolContext,
+): Promise<(Record<string, unknown> & { ok: boolean; images?: ImageBlock[] })> {
+  if (!screenshotConfig()) return SCREENSHOTS_UNAVAILABLE;
+  const read = await readAudit(requestId, context);
+  if ("ok" in read) return read;
+  const { data } = read;
+  if (data.status === "queued" || data.status === "running") {
+    return { ok: false, status: 409, error: "The audit has not finished: read it with get_audit and ask again once it has succeeded.", pollAfterMs: data.pollAfterMs };
+  }
+  if (data.status === "failed" || !data.result) return { ok: false, status: 404, error: "This audit did not succeed, so it has no screenshots." };
+  const tags = flaggedTags(data.result.nfwClassification);
+  if (tags.length > 0) {
+    return {
+      ok: false,
+      status: 451,
+      error: `The page was flagged by the safety check (${tags.join(", ")}), so its images are withheld from assistants. The report on nfw.run shows them behind a notice a person can click through.`,
+    };
+  }
+  const screenshots = data.result.screenshots;
+  if (!screenshots) return { ok: false, status: 404, error: "This audit has no screenshots (audits from before 1 December 2026 have none)." };
+  const store = screenshotSource(dashboardSignal(context, 25_000));
+  if (!store) return SCREENSHOTS_UNAVAILABLE;
+  const rendered = await renderScreenshot(screenshots, { image, part, source: store });
+  if (!rendered.ok) return { ok: false, status: rendered.status ?? 404, error: rendered.error };
+  const { images, ...rest } = rendered;
+  return {
+    ...rest,
+    ok: true,
+    requestId: data.requestId,
+    image,
+    images,
+    ...(rest.parts && rest.part && rest.part < rest.parts
+      ? { next: `Call get_audit_screenshot again with part ${rest.part + 1} (of ${rest.parts}) for the next piece of the page.` }
+      : {}),
   };
 }
 
@@ -1599,5 +1675,223 @@ export async function requestQuote({
       locale === "it"
         ? "Richiesta ricevuta: NFW Web Studio risponderà via email entro 24 ore."
         : "Request received: NFW Web Studio will reply by email within 24 hours.",
+  };
+}
+
+/* ---------- domains and known vulnerabilities ---------- */
+
+type AccountRefusal = ToolError & { code?: string; domain?: string; next?: string };
+
+/** What a caller with no account is told: the backend's `sign_in_required`, or no caller to relay at all. */
+const SIGN_IN_REQUIRED: AccountRefusal = {
+  ok: false,
+  status: 403,
+  code: "sign_in_required",
+  error: "Sign in to an NFW account to verify domains and see known vulnerabilities.",
+  hint: `Connect this server by signing in to your NFW account (OAuth), or use an API key made in your account: ${MCP_KEYS_URL}. An anonymous API key or no account cannot hold domains.`,
+};
+
+/** A refusal of the domain and vulnerability routes, read by its `code` (its `error` is a sentence for a person). */
+async function accountRefusal(response: Response): Promise<AccountRefusal> {
+  const body = (await response.json().catch(() => null)) as AccountErrorResponse | null;
+  const header = Number(response.headers.get("retry-after"));
+  const retryAfterSeconds = body?.retryAfterSeconds ?? (Number.isFinite(header) && header > 0 ? header : undefined);
+  const code = body?.code;
+  if (response.status === 403 && code === "sign_in_required") return SIGN_IN_REQUIRED;
+  if (response.status === 403 && code === "domain_not_verified") {
+    const domain = body?.domain;
+    return {
+      ok: false,
+      status: 403,
+      code,
+      error: body?.error ?? "This account has no verified domain covering the audited site.",
+      ...(domain ? { domain } : {}),
+      hint: body?.hint ?? "Only the verified owner of a site can see its known vulnerabilities.",
+      next: `Call verify_domain${domain ? ` with domain "${domain}"` : ""} to get the DNS TXT record, publish it, call check_domain once it is live (DNS can take minutes to hours), then call get_vulnerabilities again.`,
+    };
+  }
+  const hint =
+    response.status === 429
+      ? "A limit was reached (a domain can be checked once a minute, an account 30 times an hour). Wait for retryAfterSeconds, then try again."
+      : response.status === 409 && code === "not_ready"
+        ? "The audit has not finished. Call get_audit with its requestId until it has succeeded, then ask again."
+        : response.status === 409 && code === "too_many_domains"
+          ? "An account holds at most 20 domains. Remove one in your account first."
+          : refusalHint(response.status);
+  return {
+    ok: false,
+    status: response.status,
+    error: body?.error ?? `The service answered ${response.status}.`,
+    ...(code ? { code } : {}),
+    ...(hint ? { hint } : {}),
+    ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
+  };
+}
+
+/** One call of the account routes, relayed for the caller. A caller with nobody to relay for is refused without a call. */
+async function accountCall<T>(
+  method: "GET" | "POST",
+  path: string,
+  context: ToolContext,
+  body?: unknown,
+): Promise<{ ok: true; status: number; data: T } | { ok: false; answer: AccountRefusal }> {
+  if (!context.relayAs) return { ok: false, answer: SIGN_IN_REQUIRED };
+  let response: Response;
+  try {
+    response = await dashboardFetch(`${DASHBOARD_API_URL}${path}`, {
+      method,
+      headers: { ...(body !== undefined ? { "Content-Type": "application/json" } : {}), ...relayHeaders(context.relayAs) },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    }, context);
+  } catch {
+    return { ok: false, answer: UNREACHABLE };
+  }
+  if (!response.ok) return { ok: false, answer: await accountRefusal(response) };
+  return { ok: true, status: response.status, data: (await response.json()) as T };
+}
+
+/** A domain's name as the backend stores it: a host in lower case, from a host or an address. */
+function domainName(input: string): string {
+  const text = input.trim().toLowerCase();
+  try {
+    return new URL(/^[a-z][a-z0-9+.-]*:\/\//.test(text) ? text : `https://${text}`).hostname.replace(/\.$/, "");
+  } catch {
+    return text;
+  }
+}
+
+/** What to do next with a domain, by its status. */
+function domainNext(domain: Domain): string {
+  if (domain.status === "verified") return "The domain is verified: it, and its subdomains when it is a root domain, can be read with get_vulnerabilities.";
+  const record = `TXT record at ${domain.record.name} with the value ${domain.record.value}`;
+  if (domain.status === "lost") return `The record is missing now (a verified domain still counts as owned for 7 days). Publish the ${record} again, then call check_domain.`;
+  return `Publish this ${record} at the domain's DNS host, then call check_domain with this domain (DNS changes can take minutes to hours to show).`;
+}
+
+export async function verifyDomain({ domain }: { domain: string }, context: ToolContext) {
+  const answer = await accountCall<DomainsResponse>("POST", "/domains", context, { domain });
+  if (!answer.ok) return answer.answer;
+  const added = answer.data.domain as Domain;
+  return {
+    ok: true as const,
+    domain: added,
+    /** `true` when this account had already added the domain: the same row and record. */
+    alreadyAdded: answer.status === 200,
+    covers: "A verified root domain such as example.com covers its subdomains; a subdomain verified alone covers only itself and what is below it.",
+    next: domainNext(added),
+  };
+}
+
+export async function checkDomain({ domain_id, domain }: { domain_id?: string; domain?: string }, context: ToolContext) {
+  let id = domain_id;
+  if (!id) {
+    if (!domain) return { ok: false as const, status: 400, error: "domain_id or domain is required" };
+    const listed = await accountCall<DomainsResponse>("GET", "/domains", context);
+    if (!listed.ok) return listed.answer;
+    const name = domainName(domain);
+    id = (listed.data.domains ?? []).find((entry) => entry.domain === name)?.id;
+    if (!id) {
+      return {
+        ok: false as const,
+        status: 404,
+        error: `No domain "${name}" in this account.`,
+        hint: "Call verify_domain with it first, or list_domains to see the account's domains.",
+      };
+    }
+  }
+  const answer = await accountCall<DomainsResponse>("POST", `/domains/${encodeURIComponent(id)}/check`, context);
+  if (!answer.ok) return answer.answer;
+  const checked = answer.data.domain as Domain;
+  return { ok: true as const, domain: checked, next: domainNext(checked) };
+}
+
+export async function listDomains(_args: Record<string, never>, context: ToolContext) {
+  const answer = await accountCall<DomainsResponse>("GET", "/domains", context);
+  if (!answer.ok) return answer.answer;
+  const domains = answer.data.domains ?? [];
+  return {
+    ok: true as const,
+    domains,
+    count: domains.length,
+    next: domains.length === 0 ? "No domains yet: call verify_domain with a domain you own." : "A pending domain needs its TXT record published, then check_domain.",
+  };
+}
+
+/** The audit id (or slug) and hidden token of what the person gave: an id, a slug, or the address of the report. */
+function auditReference(input: string): { id: string; token?: string } {
+  const text = input.trim();
+  if (/^https?:\/\//i.test(text)) {
+    try {
+      const url = new URL(text);
+      const last = url.pathname.split("/").filter(Boolean).pop() ?? "";
+      return { id: decodeURIComponent(last), token: url.searchParams.get("token") ?? undefined };
+    } catch {
+      // Not an address after all: used as it is.
+    }
+  }
+  return { id: text };
+}
+
+const VULNERABILITIES_CAVEAT =
+  "Matches rest on the technology versions detected on the audited homepage and may be incomplete or wrong; they are not a penetration test. \"affected\" (the findings): the detected version is inside a vulnerable range. \"possible\": the version could not be confirmed (too coarse to place, or a range that cannot be compared). For a technology with no detected version (versionDetected false) the list is the 20 newest known CVEs of the product, not findings for this site; summary.unversioned counts them as context. The summary counts every match before any list is cut.";
+
+export async function getVulnerabilities(
+  { audit, token, summary_only }: { audit: string; token?: string; summary_only?: boolean },
+  context: ToolContext,
+) {
+  const reference = auditReference(audit);
+  if (!reference.id) return { ok: false as const, status: 400, error: "audit is required" };
+  const hidden = token ?? reference.token;
+  const query: string[] = [];
+  if (hidden) query.push(`token=${encodeURIComponent(hidden)}`);
+  if (summary_only) query.push("summary=1");
+  const answer = await accountCall<VulnerabilitiesResponse>(
+    "GET",
+    `/public-scans/${encodeURIComponent(reference.id)}/vulnerabilities${query.length ? `?${query.join("&")}` : ""}`,
+    context,
+  );
+  if (!answer.ok) return answer.answer;
+  return {
+    ok: true as const,
+    audit: answer.data.audit,
+    summary: answer.data.summary,
+    ...(summary_only ? {} : { technologies: answer.data.technologies ?? [] }),
+    dataAsOf: answer.data.dataAsOf,
+    attribution: answer.data.attribution,
+    caveat: VULNERABILITIES_CAVEAT,
+  };
+}
+
+const CVE_ID = /^CVE-\d{4}-\d{4,}$/i;
+
+/** Public: no account, no relay, the same for everyone (so it may be kept for a while). */
+export async function lookupCve({ id, tech, version, limit }: { id?: string; tech?: string; version?: string; limit?: number }, context?: ToolContext) {
+  let path: string;
+  if (id) {
+    const cve = id.trim().toUpperCase();
+    if (!CVE_ID.test(cve)) return { ok: false as const, status: 400, error: "id must look like CVE-2024-0001" };
+    path = `/cves/${encodeURIComponent(cve)}`;
+  } else if (tech) {
+    const query = new URLSearchParams({ tech: tech.trim() });
+    if (version) query.set("version", version.trim());
+    if (limit) query.set("limit", String(limit));
+    path = `/cves?${query.toString()}`;
+  } else {
+    return { ok: false as const, status: 400, error: "id or tech is required" };
+  }
+  let response: Response;
+  try {
+    response = await dashboardFetch(`${DASHBOARD_API_URL}${path}`, { ttl: 600 }, context);
+  } catch {
+    return UNREACHABLE;
+  }
+  if (!response.ok) return accountRefusal(response);
+  const data = (await response.json()) as CveResponse | CveListResponse;
+  const rest: Record<string, unknown> = { ...data };
+  delete rest.ok;
+  return {
+    ok: true as const,
+    ...rest,
+    caveat: "CVE matches by technology rest on versions a scan detected and may be incomplete; \"possible\" means the version could not be confirmed. Without a version the list is the 20 newest known CVEs of the technology (order published), not findings.",
   };
 }

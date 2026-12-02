@@ -22,7 +22,13 @@ import {
   findScan,
   getAiCrawlabilityScoreRules,
   comparePlaces,
+  checkDomain,
   getAudit,
+  getVulnerabilities,
+  listDomains,
+  lookupCve,
+  verifyDomain,
+  getAuditScreenshot,
   getCheck,
   getMethodology,
   getScanBreakdown,
@@ -91,9 +97,15 @@ export function createMcpServer(context: ToolContext): McpServer {
           const locale = (args as { locale?: "en" | "it" }).locale === "it" ? "it" : "en";
           answer = { ...answer, dataPolicy: MCP_DATA_POLICY[locale] };
         }
+        // A tool that returns images (`get_audit_screenshot`) hands them over as `images`: they become
+        // image content blocks, and are left out of the JSON text and the structured content.
+        const { images, ...json } = answer as typeof answer & { images?: { data: string; mimeType: string }[] };
         return {
-          content: [{ type: "text" as const, text: JSON.stringify(answer, null, 2) }],
-          structuredContent: answer,
+          content: [
+            { type: "text" as const, text: JSON.stringify(json, null, 2) },
+            ...(images ?? []).map((image) => ({ type: "image" as const, data: image.data, mimeType: image.mimeType })),
+          ],
+          structuredContent: json,
           isError: !answer.ok,
         };
       },
@@ -102,6 +114,7 @@ export function createMcpServer(context: ToolContext): McpServer {
 
   register<{ url: string; locale?: "en" | "it" }>("start_audit", (args) => startAudit(args, context));
   register<{ requestId: string; locale?: "en" | "it" }>("get_audit", (args) => getAudit(args, context));
+  register<Parameters<typeof getAuditScreenshot>[0]>("get_audit_screenshot", (args) => getAuditScreenshot(args, context));
   register<Parameters<typeof runCheck>[0]>("run_check", (args) => runCheck(args, context));
   register<Parameters<typeof getCheck>[0]>("get_check", (args) => getCheck(args, context));
   register<{ host: string; locale?: "en" | "it" }>("find_audit", (args) => findAudit(args));
@@ -116,6 +129,11 @@ export function createMcpServer(context: ToolContext): McpServer {
   register<Parameters<typeof getMethodology>[0]>("get_methodology", (args) => getMethodology(args));
   register<{ locale?: "en" | "it" }>("get_prices", (args) => getPrices(args));
   register<Parameters<typeof requestQuote>[0]>("request_quote", (args) => requestQuote(args));
+  register<Parameters<typeof verifyDomain>[0]>("verify_domain", (args) => verifyDomain(args, context));
+  register<Parameters<typeof checkDomain>[0]>("check_domain", (args) => checkDomain(args, context));
+  register<Record<string, never>>("list_domains", (args) => listDomains(args, context));
+  register<Parameters<typeof getVulnerabilities>[0]>("get_vulnerabilities", (args) => getVulnerabilities(args, context));
+  register<Parameters<typeof lookupCve>[0]>("lookup_cve", (args) => lookupCve(args, context));
 
   // The methodology as resources: the same documents `get_methodology` answers with,
   // for a client that attaches them as context without a tool call.

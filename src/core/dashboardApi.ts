@@ -723,8 +723,120 @@ export type PublicScanCompletion = {
   emailMx?: { checked: number; withoutMx: number } | null;
 };
 
+/** A full audit's business category (Overture IDs); `source: "other"` when none could be had. */
+export type AuditBusinessClassification = {
+  primary: string;
+  secondary: string[];
+  source: "overture" | "jev" | "other";
+};
+
+export type AuditSafetyTag = "adult" | "gambling" | "drugs" | "violence" | "hate" | "dating" | "malware" | "piracy";
+/** Safety tags per page: `[]` checked and clean, `null` not checked (unavailable). */
+export type AuditSafetyClassification = {
+  homepage: AuditSafetyTag[] | null;
+  requestedPage: AuditSafetyTag[] | null;
+};
+
+/**
+ * The six scores a benchmark, a ranking and `history[].scores` compare, and
+ * their sum (`total`, up to 600). `security` is 0 for every site until it is defined.
+ */
+export type PublicScanScores = {
+  performance: number;
+  accessibility: number;
+  bestPractices: number;
+  seo: number;
+  ai: number;
+  security: number;
+  total: number;
+};
+
+export type PublicScanDivisionRef = { id: number | string; name: string };
+
+/** `result.location`: the business's place. */
+export type PublicScanLocation = {
+  precision: "point" | "street" | "comune" | "province";
+  comune: string | null;
+  provinceCode: string | null;
+  country: string | null;
+  division: PublicScanDivisionRef | null;
+  method: string;
+  sources: string[];
+};
+
+export type PublicScanBenchmarkArea = {
+  value: number;
+  /** 0-100, `null` for the security slot. */
+  percentile: number | null;
+  cityMedian: number;
+};
+
+export type PublicScanBenchmarkAreaId = "performance" | "accessibility" | "bestPractices" | "seo" | "ai" | "security";
+
+/** `result.benchmark`. */
+export type PublicScanBenchmark = {
+  division: PublicScanDivisionRef;
+  auditedSites: number;
+  scannerVersion: string;
+  aiRulesVersion: string;
+  computedAt: string;
+  areas: Record<PublicScanBenchmarkAreaId, PublicScanBenchmarkArea>;
+};
+
+/** One business of a ranking: no name by design, only its rank and scores. `self` is the audited site. */
+export type PublicScanRankingRow = {
+  rank: number;
+  self: boolean;
+  scores: Omit<PublicScanScores, "total">;
+  total: number;
+};
+
+/** Where the site moved since the same page's previous / first audit: positive is up, `null` without one. */
+export type PublicScanRankMovement = { rank: number; of: number; sincePrevious: number | null; sinceFirst: number | null };
+
+export type PublicScanRankingScope = PublicScanRankMovement & { rows: PublicScanRankingRow[]; truncated: boolean };
+
+/** `result.ranking`. */
+export type PublicScanRanking = {
+  category: { id: string; label: string };
+  formula: string;
+  computedAt: string;
+  city: (PublicScanRankingScope & { division: PublicScanDivisionRef }) | null;
+  nearby: (PublicScanRankingScope & { radiusKm: number }) | null;
+  country: (PublicScanRankMovement & { country: string }) | null;
+};
+
+/** One stored Lighthouse screenshot of an audit: `url` is relative to the dashboard API (add `?token=` for a hidden audit). */
+export type PublicScanScreenshot = {
+  /** SHA-256 of the image as Lighthouse took it: the image's id. */
+  sha256: string;
+  /** What is served: the smallest of the original, its WebP and its AVIF. */
+  format: "avif" | "webp" | "jpeg" | "png";
+  bytes: number;
+  url: string;
+  /** ms from the start of the navigation; `null` on the full page. */
+  timingMs: number | null;
+};
+
+/** `result.screenshots`: the filmstrip, the last frame and the whole page (a phone's width) of the reported run. */
+export type PublicScanScreenshots = {
+  thumbnails: PublicScanScreenshot[];
+  final: PublicScanScreenshot | null;
+  fullPage: (PublicScanScreenshot & { width: number | null; height: number | null }) | null;
+};
+
 /** The audit of one website: there once `succeeded`, and for a `failed` scan that gathered something. */
 export type PublicScanResult = {
+  /** Lighthouse's screenshots of the page; `null` on single checks, failed audits, audits before 2026-12-01 and servers without the store. */
+  screenshots?: PublicScanScreenshots | null;
+  classification?: AuditBusinessClassification;
+  nfwClassification?: AuditSafetyClassification;
+  /** Where the business is; `null` when no place was found, absent on audits from before 2026-12-01. */
+  location?: PublicScanLocation | null;
+  /** How the site compares with its city's sites, stored with the audit; `null` when it could not be computed, absent before 2026-12-01. */
+  benchmark?: PublicScanBenchmark | null;
+  /** Where the site stands among the businesses of its Overture category; `null` when it could not be computed, absent before 2026-12-01. */
+  ranking?: PublicScanRanking | null;
   ok: boolean;
   url: string;
   scanType: string;
@@ -749,6 +861,8 @@ export type PublicScanHistoryItem = {
   requestedAt: string;
   status: PublicScanStatus;
   scannerVersion: string | null;
+  /** The score vector of that audit; `null` when a part is missing, absent on an answer from before 2026-12-01. */
+  scores?: PublicScanScores | null;
 };
 
 /** The language of the result email. */
@@ -1141,4 +1255,159 @@ export type AuditToolCreateResponse = {
   retryAt: string | null;
   retryAfterSeconds: number | null;
   check: AuditToolCheck;
+};
+
+/* ---------- domains and known vulnerabilities (`/domains`, `/public-scans/{id}/vulnerabilities`, `/cves`) ---------- */
+
+export type DomainStatus = "pending" | "verified" | "lost";
+
+/** A domain of an account and the DNS TXT record that proves it. */
+export type Domain = {
+  id: string;
+  domain: string;
+  status: DomainStatus;
+  record: { type: "TXT"; name: string; value: string };
+  createdAt: string;
+  verifiedAt: string | null;
+  lastCheckedAt: string | null;
+  lastError: "record_not_found" | "dns_error" | null;
+};
+
+export type CveSeverity = "critical" | "high" | "medium" | "low" | "none";
+
+export type CveMatch = {
+  id: string;
+  title: string | null;
+  severity: CveSeverity | null;
+  cvss: number | null;
+  vector: string | null;
+  kev: boolean;
+  exploited: boolean;
+  fixedIn: string[];
+  match: "affected" | "possible";
+  reason: string;
+  publishedAt: string | null;
+  url: string;
+};
+
+export type SeverityCounts = { critical: number; high: number; medium: number; low: number; none: number };
+
+/** Counts over every match of a group, computed before any cap. */
+export type MatchStats = { total: number; kev: number; exploited: number; bySeverity: SeverityCounts };
+
+export type TechVulnerabilities = {
+  name: string;
+  version: string | null;
+  /** False: no version was detected, so `cves` are the product's newest published CVEs, all "possible". */
+  versionDetected: boolean;
+  categories: string[];
+  cpe: string | null;
+  /** "risk": a detected version, affected first, at most 50. "published": no version, newest first, at most 20. */
+  order: "risk" | "published";
+  cves: CveMatch[];
+  /** Matches before the cap. */
+  total: number;
+  counts: SeverityCounts;
+  /** Every match before the cap, split by kind. */
+  affected: number;
+  possible: number;
+  kev: number;
+  exploited: number;
+};
+
+/** The audit at a glance, before any cap. `unversioned` is context (technologies with no detected version), not findings. */
+export type VulnerabilitySummary = {
+  technologies: number;
+  withVersion: number;
+  withoutVersion: number;
+  mapped: number;
+  affected: MatchStats;
+  possible: MatchStats;
+  unversioned: MatchStats;
+};
+
+export type CveAffectedRange = {
+  source: "cvelist" | "cvenow";
+  vendor: string | null;
+  product: string | null;
+  cpe: string | null;
+  ecosystem: string | null;
+  package: string | null;
+  status: "affected" | "unaffected" | "unknown";
+  versionExact: string | null;
+  introduced: string | null;
+  fixed: string | null;
+  lastAffected: string | null;
+  versionType: string | null;
+};
+
+export type CveDetail = {
+  id: string;
+  state: "published" | "rejected" | "withdrawn" | "merged";
+  mergedInto: string | null;
+  title: string | null;
+  description: string | null;
+  severity: CveSeverity | null;
+  cvss: number | null;
+  vector: string | null;
+  cvssSource: string | null;
+  cwe: string[];
+  aliases: string[];
+  kev: { added: string; due: string | null } | null;
+  exploits: Record<string, number>;
+  epssReached: string | null;
+  ssvc: Record<string, unknown> | null;
+  fixedIn: string[];
+  references: { url: string; type: string | null }[];
+  affected: CveAffectedRange[];
+  publishedAt: string | null;
+  modifiedAt: string | null;
+  url: string;
+};
+
+/** `GET /domains`, `POST /domains`, `POST /domains/{id}/check`: `domains` or `domain`. */
+export type DomainsResponse = { ok: true; domains?: Domain[]; domain?: Domain };
+
+/** `GET /public-scans/{requestId}/vulnerabilities`. */
+export type VulnerabilitiesResponse = {
+  ok: true;
+  audit: { id: string; slug: string | null; website: string; scannedAt: string | null };
+  summary: VulnerabilitySummary;
+  /** Absent with `?summary=1`. */
+  technologies?: TechVulnerabilities[];
+  dataAsOf: string | null;
+  attribution: string;
+};
+
+/** `GET /cves/{id}`. */
+export type CveResponse = { ok: true; cve: CveDetail; attribution?: string };
+
+/** `GET /cves?tech=`. */
+export type CveListResponse = {
+  ok: true;
+  name: string;
+  version: string | null;
+  categories: string[];
+  cpe: string | null;
+  versionDetected?: boolean;
+  order?: "risk" | "published";
+  cves: CveMatch[];
+  total: number;
+  counts: SeverityCounts;
+  affected?: number;
+  possible?: number;
+  kev?: number;
+  exploited?: number;
+  dataAsOf: string | null;
+  attribution: string;
+};
+
+/** The refusal of the domain and vulnerability routes: `error` is a sentence, `code` the machine reason. */
+export type AccountErrorResponse = {
+  ok: false;
+  error: string;
+  code?: string;
+  domain?: string;
+  hint?: string;
+  retryAfterSeconds?: number;
 };

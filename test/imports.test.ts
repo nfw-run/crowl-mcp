@@ -21,7 +21,7 @@ const IMPORT = /(?:^|\n)\s*(?:import|export)\s[^"';]*?from\s*["']([^"']+)["']|(?
 
 const specifiersOf = (text: string): string[] => [...text.matchAll(IMPORT)].map((m) => m[1] ?? m[2] ?? m[3]);
 
-const ALLOWED_PACKAGES = [/^@modelcontextprotocol\/sdk(\/|$)/, /^zod$/, /^posthog-node$/, /^@posthog\/mcp$/];
+const ALLOWED_PACKAGES = [/^@modelcontextprotocol\/sdk(\/|$)/, /^zod$/, /^posthog-node$/, /^@posthog\/mcp$/, /^sharp$/, /^aws4fetch$/];
 
 describe("src/ imports", () => {
   const sources = files(SRC);
@@ -30,7 +30,7 @@ describe("src/ imports", () => {
     expect(sources.length).toBeGreaterThan(20);
   });
 
-  it.each(sources.map((file) => [relative(SRC, file), file]))("%s imports only src/, node:, the SDK, zod and the PostHog packages", (_name, file) => {
+  it.each(sources.map((file) => [relative(SRC, file), file]))("%s imports only src/, node:, the SDK, zod, sharp, aws4fetch and the PostHog packages", (_name, file) => {
     for (const specifier of specifiersOf(readFileSync(file, "utf8"))) {
       if (specifier.startsWith("node:")) continue;
       if (specifier.startsWith(".")) {
