@@ -59,6 +59,45 @@ describe("/healthz", () => {
   });
 });
 
+describe("icons", () => {
+  const ICONS = [
+    ["/favicon.ico", "image/x-icon"],
+    ["/favicon.svg", "image/svg+xml"],
+    ["/apple-touch-icon.png", "image/png"],
+    ["/icon.png", "image/png"],
+  ] as const;
+
+  it.each(ICONS)("serves %s as %s on GET and HEAD", async (path, type) => {
+    const res = await fetch(`${base}${path}`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe(type);
+    expect(res.headers.get("cache-control")).toBe("public, max-age=86400");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    const body = Buffer.from(await res.arrayBuffer());
+    expect(body.length).toBeGreaterThan(0);
+    expect(Number(res.headers.get("content-length"))).toBe(body.length);
+    if (type === "image/svg+xml") expect(res.headers.get("content-security-policy")).toBe("default-src 'none'; style-src 'unsafe-inline'");
+
+    const head = await fetch(`${base}${path}`, { method: "HEAD" });
+    expect(head.status).toBe(200);
+    expect(head.headers.get("content-type")).toBe(type);
+    expect((await head.arrayBuffer()).byteLength).toBe(0);
+  });
+
+  it("serves a 512 by 512 icon.png and a 180 by 180 apple touch icon", async () => {
+    const sharp = (await import("sharp")).default;
+    for (const [path, size] of [["/icon.png", 512], ["/apple-touch-icon.png", 180]] as const) {
+      const meta = await sharp(Buffer.from(await (await fetch(`${base}${path}`)).arrayBuffer())).metadata();
+      expect([meta.width, meta.height]).toEqual([size, size]);
+    }
+  });
+
+  it("is a JSON 404 for other paths and for other methods", async () => {
+    expect((await fetch(`${base}/favicon.gif`)).status).toBe(404);
+    expect((await fetch(`${base}/favicon.ico`, { method: "POST" })).status).toBe(404);
+  });
+});
+
 describe("everything else", () => {
   it.each(["/mcp/extra", "/extra", "/api/mcp-content/v1/site.json", "/.well-known/", "/.well-known/mcp/other.json", "/healthz/", "/robots.txt"])("is a JSON 404 at %s", async (path) => {
     const res = await fetch(`${base}${path}`);

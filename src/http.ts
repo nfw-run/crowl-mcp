@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { readFileSync } from "node:fs";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { content } from "./content/index.js";
@@ -14,8 +15,8 @@ import { VERSION } from "./version.js";
 
 /**
  * The server: plain `node:http`, no framework. It answers `/` (the MCP endpoint, the website's
- * route, `mcp/route.ts`), `GET /healthz` and the OAuth discovery documents and
- * server card (`mcp/discovery.ts`); everything else is a JSON 404.
+ * route, `mcp/route.ts`), `GET /healthz`, the icons (`/favicon.ico`, `/favicon.svg`, `/apple-touch-icon.png`,
+ * `/icon.png`) and the OAuth discovery documents and server card (`mcp/discovery.ts`); everything else is a JSON 404.
  * A request is turned into a web standard `Request` and the answer written
  * back, so the MCP transport is the SDK's own and the behaviour is the
  * website's route's.
@@ -39,6 +40,36 @@ const json = (status: number, body: unknown, headers: Record<string, string> = {
 
 const notFound = () =>
   json(404, { error: "not_found", error_description: "This server answers its root (the MCP endpoint), /healthz and the OAuth discovery documents only." });
+
+/**
+ * The icons clients show beside the server (Claude reads the favicon of the connector's address). The files are
+ * `assets/` at the package root, one level above `src` and `dist` alike, and are read once, on first use.
+ */
+const ICONS: Record<string, { file: string; type: string; svg?: boolean }> = {
+  "/favicon.ico": { file: "favicon.ico", type: "image/x-icon" },
+  "/favicon.svg": { file: "crowl-icon.svg", type: "image/svg+xml", svg: true },
+  "/apple-touch-icon.png": { file: "apple-touch-icon.png", type: "image/png" },
+  "/icon.png": { file: "icon-512.png", type: "image/png" },
+};
+const iconCache = new Map<string, Buffer>();
+
+function iconResponse(pathname: string): Response | null {
+  const icon = ICONS[pathname];
+  if (!icon) return null;
+  let bytes = iconCache.get(icon.file);
+  if (!bytes) {
+    bytes = readFileSync(new URL(`../assets/${icon.file}`, import.meta.url));
+    iconCache.set(icon.file, bytes);
+  }
+  const headers: Record<string, string> = {
+    "Content-Type": icon.type,
+    "Content-Length": String(bytes.length),
+    "Cache-Control": "public, max-age=86400",
+    "X-Content-Type-Options": "nosniff",
+  };
+  if (icon.svg) headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'";
+  return new Response(new Uint8Array(bytes), { status: 200, headers });
+}
 
 /** `/mcp` is not an endpoint here: this server's address is its host root. No redirect, so a client sees the mistake. */
 const movedEndpoint = () =>
@@ -115,6 +146,10 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     return send(res, discovery, method !== "HEAD", true);
   }
   if (url.pathname === "/mcp" || url.pathname === "/mcp/") return send(res, movedEndpoint(), method !== "HEAD");
+  if (method === "GET" || method === "HEAD") {
+    const icon = iconResponse(url.pathname);
+    if (icon) return send(res, icon, method === "GET", true);
+  }
   if (url.pathname !== "/") return send(res, notFound(), method !== "HEAD");
 
   const arrivedAt = Date.now();

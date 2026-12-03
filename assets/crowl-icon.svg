@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Owl emblem">
+  <rect width="512" height="512" rx="96" fill="#0d1117"/>
+  <g fill="#ffffff" stroke="#0d1117" stroke-width="8" stroke-linejoin="round">
+    <!-- wings -->
+    <ellipse cx="134" cy="330" rx="34" ry="96" transform="rotate(10 134 330)"/>
+    <ellipse cx="378" cy="330" rx="34" ry="96" transform="rotate(-10 378 330)"/>
+    <!-- ears -->
+    <polygon points="150,200 150,100 240,160"/>
+    <polygon points="362,200 362,100 272,160"/>
+    <!-- body -->
+    <ellipse cx="256" cy="290" rx="126" ry="150"/>
+    <!-- feet -->
+    <rect x="212" y="432" width="28" height="24" rx="10"/>
+    <rect x="272" y="432" width="28" height="24" rx="10"/>
+  </g>
+  <!-- eyes -->
+  <circle cx="204" cy="252" r="48" fill="#0d1117"/>
+  <circle cx="308" cy="252" r="48" fill="#0d1117"/>
+  <circle cx="204" cy="252" r="20" fill="#ffffff"/>
+  <circle cx="308" cy="252" r="20" fill="#ffffff"/>
+  <!-- beak -->
+  <polygon points="238,306 274,306 256,344" fill="#0d1117"/>
+</svg>
