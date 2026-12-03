@@ -11,7 +11,7 @@ import type { PublicScanScreenshot, PublicScanScreenshots } from "../core/dashbo
  * same in both copies of the server.
  */
 
-export type ScreenshotKind = "final" | "fullPage" | "filmstrip";
+export type ScreenshotKind = "final" | "fullPage" | "filmstrip" | "favicon";
 export type ImageBlock = { data: string; mimeType: "image/webp" };
 export type ImageSource = (shot: PublicScanScreenshot) => Promise<{ ok: true; bytes: Buffer } | { ok: false; error: string; status?: number }>;
 
@@ -35,7 +35,9 @@ sharp.cache(false);
 
 const INPUT = { limitInputPixels: MAX_INPUT_PIXELS, sequentialRead: true } as const;
 const SHA256 = /^[0-9a-f]{64}$/;
-const FORMATS = new Set(["avif", "webp", "jpeg", "png"]);
+const FORMATS = new Set(["avif", "webp", "jpeg", "png", "ico", "gif", "svg"]);
+/** The longest side of a rendered favicon. */
+export const FAVICON_MAX_EDGE = 256;
 
 /** True when the id and the format of a stored image are well formed: only then is a key or a URL built from them. */
 export function isValidShot(shot: { sha256?: unknown; format?: unknown } | null | undefined): shot is Pick<PublicScanScreenshot, "sha256" | "format"> {
@@ -119,7 +121,19 @@ function release() {
 }
 
 type Rendered =
-  | { ok: true; images: ImageBlock[]; shows: string; part?: number; parts?: number; width?: number; height?: number; frames?: { timingMs: number | null }[] }
+  | {
+      ok: true;
+      images: ImageBlock[];
+      shows: string;
+      part?: number;
+      parts?: number;
+      width?: number;
+      height?: number;
+      frames?: { timingMs: number | null }[];
+      /** A favicon stored as ICO is not rendered (sharp cannot decode it): its format and the API's relative `url`. */
+      format?: string;
+      url?: string;
+    }
   | { ok: false; error: string; status?: number };
 
 async function load(source: ImageSource, shot: PublicScanScreenshot) {
@@ -146,6 +160,29 @@ export async function renderScreenshot(
 
 async function render(screenshots: PublicScanScreenshots, { image, part, source }: { image: ScreenshotKind; part?: number; source: ImageSource }): Promise<Rendered> {
   {
+    if (image === "favicon") {
+      const shot = screenshots.favicon;
+      if (!shot) return { ok: false, error: "This audit has no favicon." };
+      if (!isValidShot(shot)) return { ok: false, error: "This image is not available.", status: 404 };
+      if (shot.format === "ico") {
+        return {
+          ok: true,
+          images: [],
+          shows: "The page's favicon is stored as ICO, a format this server cannot render: it is not returned as an image. Open the url to see it.",
+          format: "ico",
+          url: shot.url,
+          width: shot.width ?? undefined,
+          height: shot.height ?? undefined,
+        };
+      }
+      const got = await load(source, shot);
+      if (!got.ok) return got;
+      // An SVG is rasterised at a density that gives a sharp 256 px, then scaled down to fit.
+      const input = shot.format === "svg" ? { ...INPUT, density: 384 } : INPUT;
+      const out = await toWebp(sharp(got.bytes, input).rotate().resize({ width: FAVICON_MAX_EDGE, height: FAVICON_MAX_EDGE, fit: "inside", withoutEnlargement: shot.format !== "svg" }));
+      return { ok: true, images: [out], shows: "The page's favicon (the small icon browsers show on the tab), at most 256 px.", format: shot.format };
+    }
+
     if (image === "final") {
       const shot = screenshots.final;
       if (!shot) return { ok: false, error: "This audit has no final screenshot." };

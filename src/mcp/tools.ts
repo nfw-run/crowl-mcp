@@ -32,6 +32,7 @@ import {
   type CveResponse,
   type Domain,
   type DomainsResponse,
+  type SecurityReportResponse,
   type VulnerabilitiesResponse,
   type AuditToolCheckResponse,
   type AuditToolCreateResponse,
@@ -46,6 +47,7 @@ import {
   type ScanStateResponse,
   type ScanStats,
   type ScanWithStats,
+  BACKEND_ORIGIN,
 } from "../core/dashboardApi.js";
 import { contactsSection } from "../core/auditContacts.js";
 import { auditExtrasOf, flaggedTags } from "./auditExtras.js";
@@ -260,11 +262,16 @@ const AI_CRAWLABILITY_SCORE_MEANING: Record<Locale, string> = {
 const TECHNOLOGIES_NOTE =
   "Version numbers only for an API key of priority 4 or higher; otherwise names and categories. A technology without a version here means the key does not see them, not that none was detected.";
 
+/** What the audit says about security: the score is public, what is behind it is not. */
+const SECURITY_SCORE_NOTE =
+  "securityScore is the Security score (0 to 100, rules in get_security_score_rules), our own measure. Only the score is public: the certificate, TLS, HTTPS redirect, security headers, cookies and email records behind it are for the verified owner of the domain (verify_domain, check_domain, then get_security_report). A null score was not computed for this audit.";
+
 /** The site block of an audit, with the rule on technology versions. */
 function siteOf(result: Parameters<typeof auditProfileOf>[0]) {
   return {
     ...auditProfileOf(result, Date.now(), { keepVersions: true }),
     technologiesNote: TECHNOLOGIES_NOTE,
+    securityScoreNote: SECURITY_SCORE_NOTE,
   };
 }
 
@@ -286,6 +293,29 @@ function contactFor(site: SiteInfo, locale: Locale) {
 }
 
 /* ---------- check details (toolReports) ---------- */
+
+/** What the `ssl` check tells everyone but the verified owner of the domain. */
+const SSL_OWNER_ONLY_NOTE =
+  "The certificate, TLS protocol, HTTPS redirect and mixed content of a site are owner only; the Security score is the only public figure. To see the detail: verify_domain with the site's domain, check_domain once the DNS record is live, then get_security_report with the audit's requestId.";
+
+/**
+ * A check's report as an assistant may see it. The `ssl` report is the Security
+ * score and the owner only flag, whatever the dashboard sent (never a certificate or
+ * TLS fact); the redirect report no longer carries the HTTP to HTTPS verdict.
+ */
+function publicReportOf(tool: string, report: unknown): unknown {
+  if (tool === "ssl") {
+    const raw = report && typeof report === "object" ? (report as { securityScore?: { score?: unknown; rulesVersion?: unknown } | null }).securityScore : null;
+    const securityScore =
+      raw && typeof raw.score === "number" && typeof raw.rulesVersion === "string" ? { score: raw.score, rulesVersion: raw.rulesVersion } : null;
+    return { securityScore, ownerOnly: true as const, detail: SSL_OWNER_ONLY_NOTE };
+  }
+  if (tool === "redirect" && report && typeof report === "object") {
+    const { httpToHttpsStatus: _status, httpToHttpsVerdict: _verdict, ...rest } = report as Record<string, unknown>;
+    return rest;
+  }
+  return report;
+}
 
 /** Most entries of a list kept in a check report, and of a technology list; the count of what was cut is in `truncated`. */
 export const CHECK_LIST_CAP = 25;
@@ -330,7 +360,7 @@ export function checkDetailsOf(reports: PublicScanToolReports | null | undefined
   const checks: Record<string, { status: string; report?: unknown }> = {};
   for (const [tool, check] of Object.entries(reports.checks)) {
     if (!check) continue;
-    let report: unknown = check.report;
+    let report: unknown = publicReportOf(tool, check.report);
     // The order of the spam lists is not guaranteed by the dashboard.
     if (tool === "blacklist" && report && typeof report === "object" && Array.isArray((report as { lists?: unknown }).lists)) {
       const lists = [...(report as { lists: { list: string }[] }).lists].sort((a, b) => a.list.localeCompare(b.list, "en"));
@@ -338,7 +368,7 @@ export function checkDetailsOf(reports: PublicScanToolReports | null | undefined
     }
     checks[tool] = {
       status: check.status,
-      ...(check.status === "ready" && report ? { report: capped(report, tool, truncated) } : {}),
+      ...(check.status === "ready" && check.report ? { report: capped(report, tool, truncated) } : {}),
     };
   }
   return {
@@ -381,8 +411,8 @@ function aiPointsOf(score: AiCrawlabilityScoreResult, names: Record<string, { na
 }
 
 const CONTACTS_NOTE: Record<Locale, string> = {
-  en: "Read from the audited page only. \"Shown\" means on screen or in a collapsed navigation menu. Phone numbers, emails and handles are never returned, only their categories and kinds. Forms are looked at, never submitted. This is not a contact score, and a null or notMeasured part was not measured, which is not the same as nothing found.",
-  it: "Letto dalla sola pagina analizzata. \"Mostrato\" vuol dire visibile a schermo o in un menu di navigazione chiuso. Numeri di telefono, email e profili non vengono mai restituiti, solo le loro categorie e tipi. I moduli vengono guardati, mai inviati. Non è un punteggio dei contatti, e una parte null o notMeasured non è stata misurata, che non equivale a non aver trovato nulla.",
+  en: "Read from the audited page only. \"Shown\" means on screen or in a collapsed navigation menu. Phone numbers and email addresses are never returned, only their categories; channels carry their kind, link and account (channelLinks, audits from 3 December 2026 on). Forms are looked at, never submitted. This is not a contact score, and a null or notMeasured part was not measured, which is not the same as nothing found.",
+  it: "Letto dalla sola pagina analizzata. \"Mostrato\" vuol dire visibile a schermo o in un menu di navigazione chiuso. Numeri di telefono e indirizzi email non vengono mai restituiti, solo le loro categorie; i canali portano tipo, link e account (channelLinks, dagli audit del 3 dicembre 2026). I moduli vengono guardati, mai inviati. Non è un punteggio dei contatti, e una parte null o notMeasured non è stata misurata, che non equivale a non aver trovato nulla.",
 };
 
 /**
@@ -407,6 +437,7 @@ function contactsBlockOf(result: Parameters<typeof mainPageOf>[0], locale: Local
             phones: contacts.phones,
             emails: contacts.emails,
             channels: contacts.channels,
+            channelLinks: contacts.channelLinks,
             nothingShown: contacts.nothing,
             renderIssues: contacts.renderIssues.map((i) => ({ kind: i.kind, issue: i.issue })),
             phoneNotAboveFoldOnMobile: contacts.phoneNotAboveFoldOnMobile,
@@ -583,9 +614,11 @@ export async function getAuditScreenshot(
   if (!store) return SCREENSHOTS_UNAVAILABLE;
   const rendered = await renderScreenshot(screenshots, { image, part, source: store });
   if (!rendered.ok) return { ok: false, status: rendered.status ?? 404, error: rendered.error };
-  const { images, ...rest } = rendered;
+  const { images, url, ...rest } = rendered;
   return {
     ...rest,
+    // A favicon stored as ICO is not rendered: its address, absolute (the API's own is relative to its origin).
+    ...(url ? { url: new URL(url, BACKEND_ORIGIN).toString() } : {}),
     ok: true,
     requestId: data.requestId,
     image,
@@ -601,6 +634,7 @@ export async function getAuditScreenshot(
 /** What each check's answer means, so a model does not read more into it than it measures. */
 const CHECK_MEANING: Partial<Record<AuditToolId, string>> = {
   blacklist: "A site flagged by the content policy is only said to be flagged: the category is never named. A spam list that did not answer is unknown, never clean.",
+  ssl: "Owner only. Whoever asks, the report is the page's Security score (0 to 100, rules in get_security_score_rules) and ownerOnly: true: the certificate chain, TLS protocol, legacy versions, HTTPS redirect and mixed content are shown only to the verified owner of the domain (verify_domain, check_domain, then get_security_report). The check still runs against the homepage; a server's other pages are not read.",
   speed: "A Lighthouse mobile lab test of the page, not field data from real visitors.",
   techs: "Technologies by name and category; version numbers only with an API key of priority 4 or higher.",
 };
@@ -640,7 +674,7 @@ async function readCheck(check: AuditToolId, id: string, context?: ToolContext, 
   const data = ((await response.json()) as AuditToolCheckResponse).check;
   if (await isOptedOut(data.website)) return OPTED_OUT;
   const truncated: Record<string, number> = {};
-  const report = data.report ? capped(data.report, check, truncated) : null;
+  const report = data.report ? capped(publicReportOf(check, data.report), check, truncated) : null;
   const finished = data.status === "succeeded" || data.status === "failed";
   // A check is saved as soon as its stage ends, so it can be succeeded while the audit goes on.
   const auditStillRunning = data.status === "succeeded" && data.finishedAt === null;
@@ -1691,8 +1725,16 @@ const SIGN_IN_REQUIRED: AccountRefusal = {
   hint: `Connect this server by signing in to your NFW account (OAuth), or use an API key made in your account: ${MCP_KEYS_URL}. An anonymous API key or no account cannot hold domains.`,
 };
 
-/** A refusal of the domain and vulnerability routes, read by its `code` (its `error` is a sentence for a person). */
-async function accountRefusal(response: Response): Promise<AccountRefusal> {
+/** Which owner only tool a refusal is for: the tool to call again once the domain is verified, and what only the owner can see. */
+type RefusalFor = { again: string; hint: string };
+const VULNERABILITIES_REFUSAL: RefusalFor = { again: "get_vulnerabilities", hint: "Only the verified owner of a site can see its known vulnerabilities." };
+const SECURITY_REFUSAL: RefusalFor = {
+  again: "get_security_report",
+  hint: "Only the verified owner of a site can see its security details. The Security score itself is public: get_audit shows it.",
+};
+
+/** A refusal of the domain, vulnerability and security routes, read by its `code` (its `error` is a sentence for a person). */
+async function accountRefusal(response: Response, refusalFor: RefusalFor = VULNERABILITIES_REFUSAL): Promise<AccountRefusal> {
   const body = (await response.json().catch(() => null)) as AccountErrorResponse | null;
   const header = Number(response.headers.get("retry-after"));
   const retryAfterSeconds = body?.retryAfterSeconds ?? (Number.isFinite(header) && header > 0 ? header : undefined);
@@ -1706,8 +1748,8 @@ async function accountRefusal(response: Response): Promise<AccountRefusal> {
       code,
       error: body?.error ?? "This account has no verified domain covering the audited site.",
       ...(domain ? { domain } : {}),
-      hint: body?.hint ?? "Only the verified owner of a site can see its known vulnerabilities.",
-      next: `Call verify_domain${domain ? ` with domain "${domain}"` : ""} to get the DNS TXT record, publish it, call check_domain once it is live (DNS can take minutes to hours), then call get_vulnerabilities again.`,
+      hint: body?.hint ?? refusalFor.hint,
+      next: `Call verify_domain${domain ? ` with domain "${domain}"` : ""} to get the DNS TXT record, publish it, call check_domain once it is live (DNS can take minutes to hours), then call ${refusalFor.again} again.`,
     };
   }
   const hint =
@@ -1734,6 +1776,7 @@ async function accountCall<T>(
   path: string,
   context: ToolContext,
   body?: unknown,
+  refusalFor?: RefusalFor,
 ): Promise<{ ok: true; status: number; data: T } | { ok: false; answer: AccountRefusal }> {
   if (!context.relayAs) return { ok: false, answer: SIGN_IN_REQUIRED };
   let response: Response;
@@ -1746,7 +1789,7 @@ async function accountCall<T>(
   } catch {
     return { ok: false, answer: UNREACHABLE };
   }
-  if (!response.ok) return { ok: false, answer: await accountRefusal(response) };
+  if (!response.ok) return { ok: false, answer: await accountRefusal(response, refusalFor) };
   return { ok: true, status: response.status, data: (await response.json()) as T };
 }
 
@@ -1859,6 +1902,243 @@ export async function getVulnerabilities(
     dataAsOf: answer.data.dataAsOf,
     attribution: answer.data.attribution,
     caveat: VULNERABILITIES_CAVEAT,
+  };
+}
+
+/* ---------- get_security_report (owner only) ---------- */
+
+/** Cut a list to `max` entries. */
+const firstOf = <T>(list: readonly T[] | null | undefined, max: number): T[] => (list ?? []).slice(0, max);
+
+const SECURITY_REPORT_CAVEAT =
+  "The Security score is our own measure (rules in get_security_score_rules), not an industry standard. It rests on what the scanner saw on the homepage: the certificate and TLS handshake of the host, the headers and cookies of the page, the domain's SPF and DMARC records, and the technology versions detected (matched against known CVEs, which may be incomplete). A group the audit could not measure is left out and the others are rescaled (coverage below 1); a missing figure is never a failure. Present findings as a starting point, never as a penetration test.";
+
+/** The owner's security report in a compact, readable shape: the score and what moved it first, then the facts behind each group. */
+export function securityReportOf(data: SecurityReportResponse) {
+  const score = data.securityScore;
+  const ssl = data.ssl ?? null;
+  const cert = ssl?.certificate ?? null;
+  const mixed = ssl?.mixedContent ?? null;
+  const presence = data.headers?.presence ?? null;
+  const headerValues = data.headers?.values ?? null;
+  const present: string[] = [];
+  const missing: string[] = [];
+  if (presence) {
+    for (const [name, on] of Object.entries(presence)) (on ? present : missing).push(name);
+  }
+  return {
+    ok: true as const,
+    audit: data.audit,
+    securityScore: {
+      score: score.score,
+      rulesVersion: score.rulesVersion,
+      /** 1 when every group could be measured; below 1 the score is rescaled over the groups that could. */
+      coverage: score.coverage,
+      /** The ceilings that applied to the score (no-https, invalid-certificate, compromised-ca, legacy-protocol-only). */
+      caps: score.caps,
+    },
+    groups: score.groups.map((group) => ({
+      id: group.id,
+      points: group.points,
+      max: group.max,
+      findings: group.findings.map((finding) => `${finding.code}: ${finding.detail}`),
+    })),
+    vulnerabilities: score.vulnerabilities,
+    distrustedCa: score.distrustedCa,
+    certificate: cert
+      ? {
+          subject: cert.subject,
+          issuer: cert.issuer,
+          validFrom: cert.validFrom,
+          validTo: cert.validTo,
+          daysToExpiry: cert.daysToExpiry,
+          expired: cert.expired,
+          notYetValid: cert.notYetValid,
+          verifyOk: cert.verifyOk,
+          verifyError: cert.verifyError ?? null,
+          hostnameCovered: cert.hostnameCovered,
+          key: cert.key ?? null,
+          signatureAlgorithm: cert.signatureAlgorithm ?? null,
+          chainComplete: cert.chainComplete ?? null,
+          trustAnchor: cert.trustAnchor ?? null,
+          chain: (cert.chain ?? []).map(
+            (entry) => `${entry.depth}: ${entry.subject ?? "?"} (issuer ${entry.issuer ?? "?"}; ${entry.key ?? "?"}; ${entry.signatureAlgorithm ?? "?"})`,
+          ),
+          distrust: cert.distrust ? { id: cert.distrust.id, status: cert.distrust.status, reason: cert.distrust.reason, since: cert.distrust.since } : null,
+        }
+      : null,
+    transport: ssl
+      ? {
+          https: ssl.httpsEnabled,
+          httpToHttps: { verdict: ssl.httpToHttpsVerdict, status: ssl.httpToHttpsStatus },
+          httpVersion: ssl.httpVersion,
+          protocol: ssl.connection?.protocol ?? null,
+          cipher: ssl.connection?.cipher ?? null,
+          keyExchangeGroup: ssl.connection?.keyExchangeGroup ?? null,
+          legacyProtocols: ssl.legacyProtocols ?? null,
+        }
+      : null,
+    mixedContent: mixed
+      ? {
+          total: mixed.total,
+          source: mixed.source,
+          blockable: firstOf(mixed.blockable, 10).map((item) => `${item.kind}: ${item.url}`),
+          upgradable: firstOf(mixed.upgradable, 10).map((item) => `${item.kind}: ${item.url}`),
+          insecureForms: firstOf(mixed.insecureForms, 10),
+        }
+      : null,
+    headers: { present, missing, values: headerValues ? Object.fromEntries(Object.entries(headerValues).filter(([, value]) => value !== null)) : null },
+    cookies: data.cookies === null || data.cookies === undefined ? null : firstOf(data.cookies, 50),
+    emailAuth: data.emailAuth ?? null,
+    caveat: SECURITY_REPORT_CAVEAT,
+  };
+}
+
+export async function getSecurityReport(
+  { audit, token }: { audit: string; token?: string },
+  context: ToolContext,
+) {
+  const reference = auditReference(audit);
+  if (!reference.id) return { ok: false as const, status: 400, error: "audit is required" };
+  const hidden = token ?? reference.token;
+  const answer = await accountCall<SecurityReportResponse>(
+    "GET",
+    `/public-scans/${encodeURIComponent(reference.id)}/security${hidden ? `?token=${encodeURIComponent(hidden)}` : ""}`,
+    context,
+    undefined,
+    SECURITY_REFUSAL,
+  );
+  if (!answer.ok) return answer.answer;
+  return securityReportOf(answer.data);
+}
+
+/* ---------- get_security_score_rules ---------- */
+
+const SECURITY_SCORE_MEANING =
+  "A 0 to 100 measure of how well a site's homepage is secured, our own and not an industry standard: the score is configuration points (100, in eight groups) minus a malus for known vulnerabilities of the detected technologies, capped when something fundamental is wrong. Only the score and its rules version are public; the breakdown, the certificate, TLS, headers, cookies and email records behind it are for the verified owner of the domain (get_security_report).";
+
+/** The Security score's rules, version 1.0.0: the backend's `security-score/rules.ts`, written out. */
+export const SECURITY_SCORE_RULES = {
+  version: "1.0.0",
+  scale: "0 to 100, one decimal",
+  formula: "score = min(caps, max(0, configuration - vulnerability malus)); configuration = points kept over the groups that could be measured, rescaled to 100",
+  groups: [
+    {
+      id: "certificate",
+      max: 20,
+      deductions: [
+        "no HTTPS: all 20",
+        "expired, not yet valid, not covering the host, chain that does not verify, or issued by a compromised authority: all 20 (and the certificate cap below)",
+        "an authority a root program stopped trusting while others did not (distrusted by some): 10",
+        "expires in under 7 days: 15; under 14 days: 8; under 30 days: 3",
+        "incomplete chain (a needed intermediate is not sent): 8",
+        "weak public key (RSA under 2048 bits, EC under 256): 20",
+        "SHA-1 signature in the chain: 20",
+      ],
+    },
+    {
+      id: "tls",
+      max: 15,
+      deductions: [
+        "no HTTPS: all 15",
+        "best protocol below TLS 1.2: all 15 (and the legacy protocol cap below)",
+        "TLS 1.3 not offered: 3",
+        "no forward secrecy: 5",
+        "non AEAD cipher (not GCM, CHACHA20 or CCM): 3",
+        "TLS 1.0 accepted: 5; TLS 1.1 accepted: 3",
+      ],
+    },
+    {
+      id: "https",
+      max: 15,
+      deductions: [
+        "http:// does not redirect to https:// (or the site is not on HTTPS): 15",
+        "http:// reaches https:// through another hop or host: 3",
+      ],
+    },
+    {
+      id: "mixedContent",
+      max: 10,
+      deductions: [
+        "blockable http:// resources (script, style, frame, font, object, track) on an https page: 10",
+        "a form posting to http://: 10",
+        "upgradable http:// resources (image, icon, audio, video): 2",
+      ],
+    },
+    {
+      id: "headers",
+      max: 20,
+      deductions: [
+        "no Strict-Transport-Security: 6; max-age under 6 months: 3",
+        "no Content-Security-Policy (a Report-Only one counts as missing): 6; one that is weak (no script-src or default-src, or unsafe-inline, unsafe-eval or a wildcard for scripts): 3",
+        "no X-Frame-Options and no CSP frame-ancestors: 4",
+        "no X-Content-Type-Options nosniff: 2",
+        "no Referrer-Policy: 2; a weak or invalid one: 1",
+        "judged on the header values, not their presence",
+      ],
+    },
+    {
+      id: "cookies",
+      max: 5,
+      deductions: [
+        "first party cookies without Secure: 3",
+        "session-like cookies without HttpOnly: 2",
+        "SameSite=None without Secure: 1",
+      ],
+    },
+    {
+      id: "email",
+      max: 10,
+      deductions: [
+        "no SPF record: 4; SPF ending in +all: 4; no all or ?all: 2",
+        "no DMARC record: 6; DMARC policy none: 3",
+      ],
+    },
+    {
+      id: "ipReputation",
+      max: 5,
+      deductions: ["the server IP is on a spam blocklist: 5"],
+    },
+  ],
+  caps: [
+    { id: "no-https", cap: 20, when: "the site does not serve HTTPS" },
+    { id: "invalid-certificate", cap: 30, when: "the certificate is expired, not yet valid, does not cover the host or does not verify" },
+    { id: "compromised-ca", cap: 30, when: "the certificate was issued by an authority our catalog lists as compromised" },
+    { id: "legacy-protocol-only", cap: 50, when: "the best TLS protocol the server speaks is below TLS 1.2" },
+  ],
+  coverage:
+    "A group with no input (an older audit has no header values, cookies, email records, legacy TLS probe or chain) is left out and the others are rescaled to 100. coverage (0 to 1, in get_security_report) is the share of the 100 points that could be measured. A missing figure never counts as a failure.",
+  vulnerabilities: {
+    counted: "only affected CVE matches of technologies with a detected version; possible matches count 0",
+    perCve: { critical: 8, high: 4, medium: 1.5, low: 0.5, unknown: 1 },
+    multipliers: "x2 when the CVE is on CISA's Known Exploited Vulnerabilities list, else x1.5 when a public exploit is known, else x1",
+    perTechnologyCap: 25,
+    totalCap: 50,
+    endOfLife: "5 points for each technology on an end-of-life version band, at most 10",
+    severityBands: "NVD CVSS v3: critical 9.0 to 10, high 7.0 to 8.9, medium 4.0 to 6.9, low 0.1 to 3.9",
+  },
+  sources: [
+    { name: "SSL Labs: SSL Server Rating Guide", url: "https://github.com/ssllabs/research/wiki/SSL-Server-Rating-Guide" },
+    { name: "Mozilla: HTTP Observatory tests and scoring", url: "https://developer.mozilla.org/en-US/observatory/docs/tests-and-scoring" },
+    { name: "NVD: CVSS severity ratings", url: "https://nvd.nist.gov/vuln-metrics/cvss" },
+    { name: "CISA: Known Exploited Vulnerabilities catalog", url: "https://www.cisa.gov/known-exploited-vulnerabilities-catalog" },
+  ],
+  weightsNote:
+    "The weights are scaled for small business homepages (almost none send a Content-Security-Policy, so Mozilla's -25 would flatten the pool); group sizes follow the SSL Labs guide (certificate 20, protocol, key exchange and cipher 15) and Mozilla's Observatory (headers 20). The version changes whenever a weight or a rule does.",
+} as const;
+
+export async function getSecurityScoreRules({ locale = "en" }: { locale?: Locale } = {}) {
+  const { urls } = await siteInfo();
+  return {
+    ok: true as const,
+    current: SECURITY_SCORE_RULES.version,
+    meaning: SECURITY_SCORE_MEANING,
+    rules: SECURITY_SCORE_RULES,
+    visibility:
+      "Public for every site: result.securityScore (score and rulesVersion, in get_audit) and the security figure of a benchmark or ranking. Owner only, with a verified domain: everything behind the score (get_security_report). Report pages and aggregate State of the Web figures never show a single site's certificate, headers or cookies.",
+    methodUrl: `${urls.page("/state-of-the-web/method", locale)}${locale === "it" ? "#punteggio-sicurezza" : "#security-score"}`,
+    changelogUrl: urls.page("/state-of-the-web/security-score/changelog", locale),
+    next: "get_audit shows a site's score; get_security_report (verified owner) shows what moved it.",
   };
 }
 

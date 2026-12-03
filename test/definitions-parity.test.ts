@@ -23,7 +23,7 @@ import { addressDrift } from "../src/mcp/keysUrl.js";
 import { fixture, fixtureBody } from "./helpers/content.js";
 
 /**
- * This server must say what the website's code says (version 1.14.0): its
+ * This server must say what the website's code says (version 1.16.0): its
  * definitions are compared with the ones the website's own modules produced
  * (test/fixtures/website-definitions.json), and the content fixtures with their
  * schemas and the index the website published with them.
@@ -45,8 +45,8 @@ const website = JSON.parse(readFileSync(new URL("./fixtures/website-definitions.
 };
 
 describe("the definitions", () => {
-  it("is version 1.14.0, read from package.json", () => {
-    expect(MCP_SERVER_VERSION).toBe("1.14.0");
+  it("is version 1.16.0, read from package.json", () => {
+    expect(MCP_SERVER_VERSION).toBe("1.16.0");
     expect(MCP_SERVER_VERSION).toBe(website.version);
   });
 

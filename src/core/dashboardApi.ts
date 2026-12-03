@@ -615,8 +615,9 @@ export type PublicScanPage = {
   /** The page's forms (looked at, never submitted); same three states as `contacts`. */
   forms?: import("./contactsChannels.js").PageForm[] | null;
   /**
-   * Which security headers the page's response carried: presence only, never
-   * values. `null` when the headers were not captured; absent before 2026-10-11.
+   * LEGACY, no longer in the public answer: the security headers are owner only now
+   * (`GET /public-scans/{id}/security`, `SecurityReportResponse.headers`). Only an
+   * answer cached from before the Security score can still carry it; nothing reads it.
    */
   securityHeaders?: {
     strictTransportSecurity: boolean;
@@ -739,7 +740,7 @@ export type AuditSafetyClassification = {
 
 /**
  * The six scores a benchmark, a ranking and `history[].scores` compare, and
- * their sum (`total`, up to 600). `security` is 0 for every site until it is defined.
+ * their sum (`total`, up to 600). `security` is the Security score (rules `securityScore.rulesVersion`).
  */
 export type PublicScanScores = {
   performance: number;
@@ -766,7 +767,7 @@ export type PublicScanLocation = {
 
 export type PublicScanBenchmarkArea = {
   value: number;
-  /** 0-100, `null` for the security slot. */
+  /** 0-100. */
   percentile: number | null;
   cityMedian: number;
 };
@@ -811,7 +812,7 @@ export type PublicScanScreenshot = {
   /** SHA-256 of the image as Lighthouse took it: the image's id. */
   sha256: string;
   /** What is served: the smallest of the original, its WebP and its AVIF. */
-  format: "avif" | "webp" | "jpeg" | "png";
+  format: "avif" | "webp" | "jpeg" | "png" | "ico" | "gif" | "svg";
   bytes: number;
   url: string;
   /** ms from the start of the navigation; `null` on the full page. */
@@ -823,10 +824,17 @@ export type PublicScanScreenshots = {
   thumbnails: PublicScanScreenshot[];
   final: PublicScanScreenshot | null;
   fullPage: (PublicScanScreenshot & { width: number | null; height: number | null }) | null;
+  /** The homepage's favicon (any succeeded audit); `null` when none. Absent on older API answers. */
+  favicon?: (PublicScanScreenshot & { width: number | null; height: number | null }) | null;
 };
 
 /** The audit of one website: there once `succeeded`, and for a `failed` scan that gathered something. */
 export type PublicScanResult = {
+  /**
+   * The Security score (0-100): the only public security figure of a site. Every detail behind it is owner
+   * only (`GET /public-scans/{id}/security`). `null` when it could not be computed, absent before it existed.
+   */
+  securityScore?: SecurityScore | null;
   /** Lighthouse's screenshots of the page; `null` on single checks, failed audits, audits before 2026-12-01 and servers without the store. */
   screenshots?: PublicScanScreenshots | null;
   classification?: AuditBusinessClassification;
@@ -1076,11 +1084,62 @@ export type SslToolCertificate = {
   verifyOk: boolean;
   hostnameCovered: boolean;
   alternativeNames: string[];
+  /** Scanner 1.2.3+: the leaf's public key ("EC prime256v1", "RSA 2048"); `null` or absent on older audits. */
+  key?: string | null;
+  signatureAlgorithm?: string | null;
+  /** openssl's text when verification failed. */
+  verifyError?: string | null;
+  /** `false`: the server did not send a needed intermediate. */
+  chainComplete?: boolean | null;
+  /** The trusted root the chain verified to; `null` when it did not verify. */
+  trustAnchor?: string | null;
+  /** Depth 0 is the leaf; `[]` on audits stored before scanner 1.2.3. */
+  chain?: SslToolChainEntry[];
+  /** SHA-256 fingerprint of the leaf (owner report only). */
+  sha256?: string | null;
+  /** The certificate chain's issuing CA is on the distrusted catalog (computed at read, owner report only). */
+  distrust?: CertificateDistrust | null;
+};
+
+/** A CA that browsers no longer trust, as the backend's catalog describes it. */
+export type CertificateDistrust = {
+  id: string;
+  status: "compromised" | "distrusted-by-some";
+  reason: string;
+  since: string | null;
+  /** Links to the root programs' posts. */
+  sources: string[];
+};
+
+export type SslToolChainEntry = {
+  depth: number;
+  subject: string | null;
+  issuer: string | null;
+  key: string | null;
+  signatureAlgorithm: string | null;
+  validFrom: string | null;
+  validTo: string | null;
+  /** SHA-256 fingerprint (owner report only). */
+  sha256?: string | null;
+};
+
+/** `http://` resources of an https page (scanner 1.2.3+): `blockable` ones are blocked by browsers, `upgradable` ones auto-upgraded. */
+export type SslToolMixedContent = {
+  blockable: { url: string; kind: string }[];
+  upgradable: { url: string; kind: string }[];
+  insecureForms: string[];
+  /** Every distinct insecure resource and form, before the 50-per-list cap. */
+  total: number;
+  source: "rendered" | "raw";
 };
 
 /** `not_https`: the site is not on HTTPS, so the 3xx of its http:// address goes to another http:// URL. */
 export type RedirectVerdict = "permanent" | "temporary" | "no_redirect" | "not_https" | "other" | "unknown";
 
+/** What a non owner gets of the `ssl` tool report: the score and the flag, never a detail. */
+export type SslOwnerOnlyReport = { securityScore: SecurityScore | null; ownerOnly: true };
+
+/** The full ssl report (owner only: `SecurityReportResponse.ssl`). */
 export type SslToolReport = {
   httpsEnabled: boolean;
   httpToHttpsStatus: number | null;
@@ -1090,6 +1149,12 @@ export type SslToolReport = {
   httpVersion: string | null;
   /** `null` when no certificate was read. */
   certificate: SslToolCertificate | null;
+  /** The negotiated TLS connection; `null` on audits before scanner 1.2.3. */
+  connection?: { protocol: string | null; cipher: string | null; keyExchangeGroup: string | null } | null;
+  /** Whether the server still accepts TLS 1.0 / 1.1 (`null`: not tested or unknown). */
+  legacyProtocols?: { tls1_0: boolean | null; tls1_1: boolean | null } | null;
+  /** `null` for an http page, a rebuilt audit without its HTML, and audits before 1.2.3. */
+  mixedContent?: SslToolMixedContent | null;
 };
 
 export type RedirectToolReport = {
@@ -1209,6 +1274,82 @@ export type BrokenLinksToolReport = {
   truncated: boolean;
 };
 
+/* ---------- Security score ---------- */
+
+/** The public Security score of a site: 0-100 and the rules it was computed with. */
+export type SecurityScore = { score: number; rulesVersion: string };
+
+export type SecurityGroupId = "certificate" | "tls" | "https" | "mixedContent" | "headers" | "cookies" | "email" | "ipReputation";
+
+export type SecurityCap = "no-https" | "invalid-certificate" | "compromised-ca" | "legacy-protocol-only";
+
+export type SecurityGroup = {
+  id: SecurityGroupId;
+  points: number;
+  max: number;
+  findings: { code: string; detail: string }[];
+};
+
+/** The score's breakdown, for the verified owner of the site. */
+export type SecurityScoreDetail = SecurityScore & {
+  /** The share of the weights that could be measured, 0-1. Below 1 the score is rescaled. */
+  coverage: number;
+  groups: SecurityGroup[];
+  caps: SecurityCap[];
+  vulnerabilities: {
+    /** Points taken off for known vulnerabilities (at most 50). */
+    malus: number;
+    endOfLifeMalus: number;
+    perTech: { tech: string; malus: number; cves: number; kev: number }[];
+    dataAsOf: string | null;
+  };
+  distrustedCa: { id: string; status: "compromised" | "distrusted-by-some"; reason: string } | null;
+};
+
+export type SecurityCookie = {
+  name: string;
+  domain: string;
+  path: string;
+  secure: boolean;
+  httpOnly: boolean;
+  sameSite: string | null;
+  session: boolean;
+};
+
+/**
+ * `GET /state-of-the-web/v1/public-scans/{requestId}/security`: every security detail of an audit, owner only
+ * (an account with a verified domain covering the host; 403 `sign_in_required` / `domain_not_verified` otherwise).
+ */
+export type SecurityReportResponse = {
+  ok: true;
+  audit: { requestId: string; host: string; scannedAt?: string | null };
+  securityScore: SecurityScoreDetail;
+  ssl: SslToolReport | null;
+  /** `null` when the audit did not capture the response headers. */
+  headers: {
+    presence: {
+      strictTransportSecurity: boolean;
+      contentSecurityPolicy: boolean;
+      contentSecurityPolicyReportOnly?: boolean;
+      xFrameOptions: boolean;
+      xContentTypeOptions: boolean;
+      referrerPolicy: boolean;
+      permissionsPolicy: boolean;
+    };
+    /** The header values as sent (each at most 2 KiB); `null` when the audit stored none. */
+    values: Record<string, string | null> | null;
+  } | null;
+  /** The cookies of the final page, never their values; `null` when not recorded. */
+  cookies: SecurityCookie[] | null;
+  emailAuth: {
+    domain: string;
+    spf: { record: string; all: string | null } | null;
+    dmarc: { record: string; policy: string | null } | null;
+    /** Why the records could not be read (a DNS error); `null` when they were. */
+    error?: string | null;
+  } | null;
+};
+
 /** The report of each tool, by id. `llms-txt-generator` has none: it answers 501. */
 export type AuditToolReports = {
   blacklist: BlacklistToolReport;
@@ -1313,6 +1454,8 @@ export type TechVulnerabilities = {
   possible: number;
   kev: number;
   exploited: number;
+  /** Points this technology's affected CVEs take off the Security score (its own cap included); from 2026-12-03. */
+  scoreMalus?: number;
 };
 
 /** The audit at a glance, before any cap. `unversioned` is context (technologies with no detected version), not findings. */

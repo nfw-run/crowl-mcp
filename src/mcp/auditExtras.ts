@@ -58,12 +58,12 @@ export function locationOf(location: PublicScanLocation | null | undefined) {
 }
 
 const BENCHMARK_MEANING =
-  "Compared with OUR OWN scans of the business websites of this city (the homepages of a sample of businesses from Overture Maps), not with every website and not with every business. percentile is the share of those sites below this one, with ties counting half. cityMedian is the median of those sites. security is left out: it is a slot that is 0 for every site until it is defined.";
+  "Compared with OUR OWN scans of the business websites of this city (the homepages of a sample of businesses from Overture Maps), not with every website and not with every business. percentile is the share of those sites below this one, with ties counting half. cityMedian is the median of those sites. security is the Security score (0 to 100, rules in get_security_score_rules); only the score is public, never what is behind it.";
 
 /** How the site compares with its city's sites; `null` when the backend had too few to compare. */
 export function benchmarkOf(benchmark: PublicScanBenchmark | null | undefined) {
   if (!benchmark) return null;
-  const area = (id: "performance" | "accessibility" | "bestPractices" | "seo" | "ai") => {
+  const area = (id: "performance" | "accessibility" | "bestPractices" | "seo" | "ai" | "security") => {
     const a = benchmark.areas?.[id];
     return a ? { value: a.value, percentile: a.percentile, cityMedian: a.cityMedian } : null;
   };
@@ -78,6 +78,7 @@ export function benchmarkOf(benchmark: PublicScanBenchmark | null | undefined) {
       bestPractices: area("bestPractices"),
       seo: area("seo"),
       ai: area("ai"),
+      security: area("security"),
     },
     meaning: BENCHMARK_MEANING,
   };
@@ -124,7 +125,7 @@ function scopeOf(scope: Movement & { rows?: PublicScanRankingRow[]; truncated?: 
 }
 
 const RANKING_MEANING =
-  "Where the site stands among the businesses of its Overture category in each scope. total is the sum of the six scores (performance, accessibility, bestPractices, seo, ai, security); security is 0 for every site for now, so the highest total is effectively 500. rank 1 is the best and ties share a rank; of counts the audited site too. sincePrevious and sinceFirst are the previous (or first) rank minus this one: positive means the site moved up, null means there is no earlier audit to compare. rows is a cut, not the whole table: the top 5, this site (self) and up to two rows each side whose ranks are next to its own (rowsShown of of). When truncated is true the scope has more than 500 businesses and the backend sent only its best 499 plus this site: if this site ranks below them, rows is the top 5 and this site only, and the ranks between are not shown, so never present the top rows as its neighbours. The other businesses are anonymous on purpose (many are sole traders): an assistant must never try to identify them. The pool is our own scans of a sample of business websites.";
+  "Where the site stands among the businesses of its Overture category in each scope. total is the sum of the scores named in formula: performance, accessibility, bestPractices, seo and ai (highest 500), plus security, the Security score 0 to 100, only for audits of scanner 1.3.0 or later (highest 600). Before 1.3.0 a row still shows its security score when it has one (null otherwise) but it is not summed, so never add it to total yourself. rank 1 is the best and ties share a rank; of counts the audited site too. sincePrevious and sinceFirst are the previous (or first) rank minus this one: positive means the site moved up, null means there is no earlier audit to compare. rows is a cut, not the whole table: the top 5, this site (self) and up to two rows each side whose ranks are next to its own (rowsShown of of). When truncated is true the scope has more than 500 businesses and the backend sent only its best 499 plus this site: if this site ranks below them, rows is the top 5 and this site only, and the ranks between are not shown, so never present the top rows as its neighbours. The other businesses are anonymous on purpose (many are sole traders): an assistant must never try to identify them. The pool is our own scans of a sample of business websites.";
 
 /** Where the site stands among the businesses of its category; `null` when it could not be computed. */
 export function rankingOf(ranking: PublicScanRanking | null | undefined) {
@@ -179,14 +180,16 @@ export function flaggedTags(classification: AuditSafetyClassification | null | u
 export function screenshotsIndexOf(screenshots: PublicScanScreenshots | null | undefined, withheld = false) {
   if (!screenshots) return null;
   const frames = screenshots.thumbnails?.length ?? 0;
-  if (!screenshots.final && !screenshots.fullPage && frames === 0) return null;
+  const favicon = screenshots.favicon ?? null;
+  if (!screenshots.final && !screenshots.fullPage && frames === 0 && !favicon) return null;
   return {
     final: !!screenshots.final,
     fullPage: screenshots.fullPage ? { width: screenshots.fullPage.width ?? null, height: screenshots.fullPage.height ?? null } : null,
     filmstripFrames: frames,
+    favicon: favicon ? { format: favicon.format, width: favicon.width ?? null, height: favicon.height ?? null } : null,
     next: withheld
       ? "The page was flagged by the safety check: its images are withheld from assistants."
-      : 'Call get_audit_screenshot with this requestId and image "final", "fullPage" (one part at a time, with part) or "filmstrip".',
+      : 'Call get_audit_screenshot with this requestId and image "final", "fullPage" (one part at a time, with part), "filmstrip" or "favicon".',
   };
 }
 

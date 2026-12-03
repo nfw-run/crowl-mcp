@@ -26,7 +26,7 @@ export type EmailCategory = "own_domain" | "free_mailbox" | "pec" | "other_domai
 
 export type ContactSource = "text" | "tel_link" | "mailto" | "link" | "cf_obfuscated" | "jsonld" | (string & {});
 
-/** One thing a page shows to be reached. Never carries the number, address or handle. */
+/** One thing a page shows to be reached. A phone or an email never carries its value; a channel carries its link and handle (audits from 3 December 2026 on). */
 export type PageContact = {
   kind: ContactKind;
   group: ContactGroup;
@@ -37,7 +37,14 @@ export type PageContact = {
   desktopVisible: boolean | null;
   mobileVisible: boolean | null;
   mobileAboveFold: boolean | null;
+  /** A channel's link as the page shows it, normalized. Absent on phones, emails and audits from before 3 December 2026. */
+  url?: string;
+  /** The channel's account or number when the link gives one; `null` for a post, a video or a map link. */
+  handle?: string | null;
 };
+
+/** One field of a form: never a value. Absent on audits from before 3 December 2026. */
+export type PageFormField = { type: string; name: string | null; label: string | null; required: boolean };
 
 export type FormPurpose = "contact" | "newsletter" | "search" | "login" | "checkout" | "other";
 
@@ -56,6 +63,8 @@ export type PageForm = {
   captcha: boolean | null;
   hasConsent: boolean | null;
   fieldCount: number | null;
+  /** The form's fields (at most 40), absent on audits from before 3 December 2026. */
+  fields?: PageFormField[];
   unlabeledInputs: number | null;
   wrongInputTypes: number | null;
   missingAutocomplete: number | null;

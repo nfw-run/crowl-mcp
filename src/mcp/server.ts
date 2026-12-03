@@ -25,6 +25,8 @@ import {
   checkDomain,
   getAudit,
   getVulnerabilities,
+  getSecurityReport,
+  getSecurityScoreRules,
   listDomains,
   lookupCve,
   verifyDomain,
@@ -133,6 +135,8 @@ export function createMcpServer(context: ToolContext): McpServer {
   register<Parameters<typeof checkDomain>[0]>("check_domain", (args) => checkDomain(args, context));
   register<Record<string, never>>("list_domains", (args) => listDomains(args, context));
   register<Parameters<typeof getVulnerabilities>[0]>("get_vulnerabilities", (args) => getVulnerabilities(args, context));
+  register<Parameters<typeof getSecurityReport>[0]>("get_security_report", (args) => getSecurityReport(args, context));
+  register<{ locale?: "en" | "it" }>("get_security_score_rules", (args) => getSecurityScoreRules(args));
   register<Parameters<typeof lookupCve>[0]>("lookup_cve", (args) => lookupCve(args, context));
 
   // The methodology as resources: the same documents `get_methodology` answers with,

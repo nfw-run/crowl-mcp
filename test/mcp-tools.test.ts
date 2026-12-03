@@ -655,15 +655,17 @@ describe("get_audit", () => {
     ]);
   });
 
-  it("says what the site runs on and how it is served, tracked and secured, and what the audit did not record", async () => {
+  it("says what the site runs on and how it is served and tracked, with the Security score and no TLS or header detail, and what the audit did not record", async () => {
     const base = result();
     const withProfile = result({
-      header: { ...base.header!, cdnProvider: "Cloudflare", tlsCertificate: { valid_to: new Date(Date.now() + 40 * 86_400_000).toUTCString(), verify_ok: true } },
+      securityScore: { score: 82.5, rulesVersion: "1.0.0" },
+      header: { ...base.header!, cdnProvider: "Cloudflare", tlsCertificate: { valid_to: new Date(Date.now() + 40 * 86_400_000).toUTCString(), verify_ok: true, protocol: "TLSv1.3" } },
       completion: { ...base.completion!, analyticsProviders: ["Google Analytics (GA4)"], consentPlatform: "Iubenda" },
       pages: [
         {
           ...base.pages[0],
           technologies: [{ name: "WordPress", categories: ["CMS"], version: "6.5" }],
+          // A stale cached answer can still carry them: they must never reach the assistant.
           securityHeaders: { strictTransportSecurity: true, contentSecurityPolicy: false, xFrameOptions: true, xContentTypeOptions: true, referrerPolicy: false, permissionsPolicy: false },
           keywordDensityIssueCount: 2,
         },
@@ -674,14 +676,20 @@ describe("get_audit", () => {
     expect(answer.site).toMatchObject({
       technologies: [{ name: "WordPress", categories: ["CMS"], version: "6.5" }],
       cdn: "Cloudflare",
-      transport: { https: true, httpRedirectsToHttps: true, httpVersion: "2", certificate: { validNow: true, daysLeft: 39 } },
-      securityHeaders: { strictTransportSecurity: true, contentSecurityPolicy: false },
+      transport: { httpVersion: "2" },
+      securityScore: { score: 82.5, rulesVersion: "1.0.0" },
+      securityScoreNote: expect.stringMatching(/get_security_report[\s\S]*verify_domain|verify_domain[\s\S]*get_security_report/),
       tracking: { analyticsProviders: ["Google Analytics (GA4)"], consentPlatform: "Iubenda" },
       reputation: { ipOnSpamBlacklist: false },
       content: { keywordStuffingOnMainPage: true },
       notRecorded: [],
     });
     expect(JSON.stringify(answer)).not.toMatch(/businessIdentity/);
+    // Only the score is public: no certificate, TLS or header fact anywhere in the answer.
+    for (const leak of ["securityHeaders", "strictTransportSecurity", "tlsProtocol", "legacyTls", "TLSv1", "httpRedirectsToHttps", "validNow", "daysLeft"]) {
+      expect(JSON.stringify(answer)).not.toContain(leak);
+    }
+    expect(answer.site).not.toHaveProperty("securityHeaders");
     // The dashboard sends a version only to a key of priority 4 or higher: when it does, the answer keeps it and says why.
     expect(answer.site.technologiesNote).toMatch(/priority 4 or higher/);
   });
@@ -690,9 +698,8 @@ describe("get_audit", () => {
     dashboard(() => Response.json(scan({ status: "succeeded", result: result() })));
     const answer = (await getAudit({ requestId: "req-1" })) as { site: Loose };
     expect(answer.site.technologies).toBeNull();
-    expect(answer.site.securityHeaders).toBeNull();
-    expect(answer.site.notRecorded).toEqual(expect.arrayContaining(["technologies", "securityHeaders"]));
-    expect(answer.site.transport.certificate).toBeNull();
+    expect(answer.site.securityScore).toBeNull();
+    expect(answer.site.notRecorded).toEqual(expect.arrayContaining(["technologies", "securityScore"]));
   });
 
   it("reports contacts, channels, forms, contact page and mail records without any number or address", async () => {
@@ -804,6 +811,9 @@ describe("get_audit checkDetails", () => {
     expect(Object.keys(answer.checkDetails.checks)).toEqual(Object.keys(storedAudit.toolReports!.checks));
     expect(answer.checkDetails.checks["llms-txt"]).toEqual(storedAudit.toolReports!.checks["llms-txt"]);
     expect(answer.checkDetails.checks.ssl.status).toBe("ready");
+    // The ssl check is the score and the owner only flag, never the certificate or TLS facts of the stored report.
+    expect(answer.checkDetails.checks.ssl.report).toEqual({ securityScore: null, ownerOnly: true, detail: expect.stringContaining("verify_domain") });
+    expect(JSON.stringify(answer.checkDetails)).not.toMatch(/"certificate"|httpToHttpsVerdict|"hostnameCovered"/);
     // The existing fields stay as they were.
     expect(answer.checks.length).toBeGreaterThan(0);
     expect(answer).toHaveProperty("aiScore");
@@ -956,7 +966,8 @@ describe("run_check", () => {
     expect(headerOf(calls[1], "X-NFW-Client-IP")).toBe(`key:${KEY_A}`);
     expect(answer).toMatchObject({ ok: true, status: "succeeded", checkId: "chk-1", created: true, auditStillRunning: true });
     expect(answer.page).toMatch(/ssl-checker/);
-    expect(answer.report).toEqual(storedAudit.toolReports!.checks.ssl!.report);
+    expect(answer.report).toEqual({ securityScore: null, ownerOnly: true, detail: expect.stringContaining("get_security_report") });
+    expect(JSON.stringify(answer.report)).not.toMatch(/issuer|httpsEnabled|verifyOk|daysToExpiry/);
   });
 
   it("asks only for the time left, and not at all when none is left", async () => {
@@ -1070,7 +1081,8 @@ describe("get_check", () => {
     expect(calls[0].url).toBe(`${DASHBOARD_API_URL}/tools/ssl/chk-1`);
     expect(headerOf(calls[0], "X-NFW-Client-IP")).toBe(`key:${KEY_A}`);
     expect(answer).toMatchObject({ ok: true, status: "succeeded", auditStillRunning: false, error: null });
-    expect(answer.report).toEqual(storedAudit.toolReports!.checks.ssl!.report);
+    expect(answer.report).toEqual({ securityScore: null, ownerOnly: true, detail: expect.stringContaining("get_security_report") });
+    expect(JSON.stringify(answer.report)).not.toMatch(/issuer|httpsEnabled|verifyOk|daysToExpiry/);
     expect(answer).not.toHaveProperty("pollAfterMs");
   });
 
@@ -2172,7 +2184,7 @@ describe("get_audit, 1 December 2026 fields", () => {
           bestPractices: { value: 100, percentile: 90, cityMedian: 92 },
           seo: { value: 95, percentile: 55, cityMedian: 92 },
           ai: { value: 75.4, percentile: 40, cityMedian: 70 },
-          security: { value: 0, percentile: null, cityMedian: 0 },
+          security: { value: 71.5, percentile: 55, cityMedian: 64 },
         },
       },
       ranking: {
@@ -2223,10 +2235,13 @@ describe("get_audit, 1 December 2026 fields", () => {
       auditedSites: 812,
       scannerVersion: "1.2.0",
       aiRulesVersion: "2.0.0",
-      areas: { performance: { value: 80, percentile: 61.5, cityMedian: 72 }, ai: { value: 75.4, percentile: 40, cityMedian: 70 } },
-      meaning: expect.stringMatching(/our own scans[\s\S]*security/i),
+      areas: {
+        performance: { value: 80, percentile: 61.5, cityMedian: 72 },
+        ai: { value: 75.4, percentile: 40, cityMedian: 70 },
+        security: { value: 71.5, percentile: 55, cityMedian: 64 },
+      },
+      meaning: expect.stringMatching(/our own scans[\s\S]*Security score/i),
     });
-    expect(answer.benchmark.areas).not.toHaveProperty("security");
     expect(answer.ranking.category).toEqual({ id: "italian_restaurant", label: "Italian restaurant" });
     expect(answer.ranking.city).toMatchObject({ division: "Verona", rank: 300, of: 500, sincePrevious: 4, sinceFirst: -2, rowsShown: 10, truncated: true });
     expect(answer.ranking.city.rows.map((row: Loose) => row.rank)).toEqual([1, 2, 3, 4, 5, 298, 299, 300, 301, 302]);
@@ -2323,7 +2338,7 @@ describe("get_audit_screenshot", () => {
   }
 
   type ImageAnswer = Loose & { images?: { data: string; mimeType: string }[] };
-  const shot = async (args: { image: "final" | "fullPage" | "filmstrip"; part?: number }) =>
+  const shot = async (args: { image: "final" | "fullPage" | "filmstrip" | "favicon"; part?: number }) =>
     (await getAuditScreenshot({ requestId: "req-1", ...args })) as ImageAnswer;
   const dims = async (block: { data: string }) => {
     const meta = await sharp(Buffer.from(block.data, "base64")).metadata();
@@ -2335,6 +2350,37 @@ describe("get_audit_screenshot", () => {
     fakeServices(withShots());
     expect(await shot({ image: "final" })).toMatchObject({ ok: false, error: expect.stringContaining("not available on this server") });
     expect(calls).toHaveLength(0);
+  });
+
+  it("returns an SVG favicon as one small WebP, and says an ICO one is stored as ICO with its URL (1.15.0)", async () => {
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#c00"/></svg>');
+    images.set(`screenshots/${SHA("5")}.svg`, svg);
+    const favicon = (format: string, sha: string) => ({ sha256: sha, format, bytes: 10, url: `/state-of-the-web/v1/public-scans/req-1/screenshots/${sha}`, timingMs: null, width: 32, height: 32 });
+    const base = withShots();
+    base.result!.screenshots = { ...base.result!.screenshots!, favicon: favicon("svg", SHA("5")) } as never;
+    fakeServices(base);
+    const out = await shot({ image: "favicon" });
+    expect(out).toMatchObject({ ok: true, image: "favicon", format: "svg" });
+    expect(out.images).toHaveLength(1);
+    expect(await dims(out.images![0]!)).toMatchObject({ format: "webp", width: 256, height: 256 });
+
+    const ico = withShots();
+    ico.result!.screenshots = { ...ico.result!.screenshots!, favicon: favicon("ico", SHA("6")) } as never;
+    fakeServices(ico);
+    const answer = await shot({ image: "favicon" });
+    expect(answer).toMatchObject({ ok: true, format: "ico", url: expect.stringMatching(/^https?:\/\/.+\/screenshots\/6{64}$/), shows: expect.stringContaining("ICO") });
+    expect(answer.images ?? []).toHaveLength(0);
+    expect(calls.some((call) => call.url.includes(`/screenshots/${SHA("6")}`) && call.url.startsWith(R2))).toBe(false);
+
+    fakeServices(withShots());
+    expect(await shot({ image: "favicon" })).toMatchObject({ ok: false, error: expect.stringContaining("no favicon") });
+  });
+
+  it("lists the favicon in the screenshots index", () => {
+    const { screenshotsIndexOf } = auditExtrasModule;
+    const f = { sha256: SHA("5"), format: "gif", bytes: 1, url: "x", timingMs: null, width: 16, height: 16 } as never;
+    expect(screenshotsIndexOf({ thumbnails: [], final: null, fullPage: null, favicon: f })).toMatchObject({ final: false, favicon: { format: "gif", width: 16, height: 16 } });
+    expect(screenshotsIndexOf({ thumbnails: [], final: null, fullPage: null, favicon: null })).toBeNull();
   });
 
   it("returns the final frame as one WebP read from the bucket with a signed request", async () => {
@@ -2460,10 +2506,12 @@ describe("earlier audits, windowed rows and image limits (review fixes)", () => 
   it("does not build a key or URL from a sha256 or format that is not valid", async () => {
     const { renderScreenshot, screenshotKey } = screenshotsModule;
     expect(screenshotKey({ sha256: "../../etc/passwd", format: "avif" })).toBeNull();
-    expect(screenshotKey({ sha256: "a".repeat(64), format: "gif" as never })).toBeNull();
+    expect(screenshotKey({ sha256: "a".repeat(64), format: "bmp" as never })).toBeNull();
+    expect(screenshotKey({ sha256: "a".repeat(64), format: "svg" })).toBe(`screenshots/${"a".repeat(64)}.svg`);
+    expect(screenshotKey({ sha256: "a".repeat(64), format: "ico" })).toBe(`screenshots/${"a".repeat(64)}.ico`);
     expect(screenshotKey({ sha256: "A".repeat(64), format: "avif" })).toBeNull();
     expect(screenshotKey({ sha256: "a".repeat(64), format: "jpeg" })).toBe(`screenshots/${"a".repeat(64)}.jpg`);
-    for (const bad of [shotOf("../x", "avif"), shotOf("a".repeat(64), "svg"), shotOf("a".repeat(64), undefined as never)]) {
+    for (const bad of [shotOf("../x", "avif"), shotOf("a".repeat(64), "bmp"), shotOf("a".repeat(64), undefined as never)]) {
       const { calls, source } = sourceNever();
       const out = await renderScreenshot({ thumbnails: [], final: bad, fullPage: null }, { image: "final", source });
       expect(out).toMatchObject({ ok: false, status: 404, error: expect.stringContaining("not available") });
@@ -2750,6 +2798,193 @@ describe("domains and known vulnerabilities (verify_domain, check_domain, list_d
 
 // 2026-12-02, docs audit: lookup_cve took a version of up to 100 characters while the backend's GET /cves answers
 // 400 above 50, so an assistant could send one the backend always refused.
+describe("the Security score: public score, owner only detail (get_security_report, get_security_score_rules)", () => {
+  const tools = () => import("../src/mcp/tools.js");
+  const USER = { relayAs: "user:11111111-2222-4333-8444-555555555555" };
+  const report = {
+    ok: true,
+    audit: { requestId: "req-1", host: "www.example.com", scannedAt: "2026-12-03T10:00:00.000Z" },
+    securityScore: {
+      score: 71.5,
+      rulesVersion: "1.0.0",
+      coverage: 0.9,
+      groups: [
+        { id: "certificate", points: 20, max: 20, findings: [] },
+        { id: "headers", points: 8, max: 20, findings: [{ code: "csp-missing", detail: "No Content-Security-Policy" }, { code: "hsts-missing", detail: "No Strict-Transport-Security" }] },
+      ],
+      caps: [],
+      vulnerabilities: { malus: 6, endOfLifeMalus: 5, perTech: [{ tech: "WordPress", malus: 6, cves: 2, kev: 0 }], dataAsOf: "2026-12-03T09:00:00.000Z" },
+      distrustedCa: null,
+    },
+    ssl: {
+      httpsEnabled: true,
+      httpToHttpsStatus: 301,
+      httpToHttpsVerdict: "permanent",
+      wwwCanonicalHost: null,
+      wwwRedirectConsistent: true,
+      httpVersion: "h2",
+      certificate: {
+        subject: "CN=www.example.com", issuer: "C=US, O=Let's Encrypt, CN=R11", validFrom: "2026-11-01T00:00:00.000Z", validTo: "2027-01-30T00:00:00.000Z",
+        daysToExpiry: 58, expired: false, notYetValid: false, verifyOk: true, hostnameCovered: true, alternativeNames: [], key: "EC prime256v1",
+        signatureAlgorithm: "ecdsa-with-SHA384", chainComplete: true, trustAnchor: "ISRG Root X1", sha256: "ab".repeat(32), distrust: null,
+        chain: [{ depth: 0, subject: "CN=www.example.com", issuer: "CN=R11", key: "EC prime256v1", signatureAlgorithm: "ecdsa-with-SHA384", validFrom: null, validTo: null, sha256: "cd".repeat(32) }],
+      },
+      connection: { protocol: "TLSv1.3", cipher: "TLS_AES_256_GCM_SHA384", keyExchangeGroup: "X25519" },
+      legacyProtocols: { tls1_0: false, tls1_1: true },
+      mixedContent: { blockable: [{ url: "http://example.com/a.js", kind: "script" }], upgradable: [], insecureForms: [], total: 1, source: "rendered" },
+    },
+    headers: {
+      presence: { strictTransportSecurity: false, contentSecurityPolicy: false, xFrameOptions: true, xContentTypeOptions: true, referrerPolicy: false, permissionsPolicy: false },
+      values: { "x-frame-options": "SAMEORIGIN", "strict-transport-security": null },
+    },
+    cookies: [{ name: "PHPSESSID", domain: "www.example.com", path: "/", secure: false, httpOnly: false, sameSite: null, session: true }],
+    emailAuth: { domain: "example.com", spf: { record: "v=spf1 -all", all: "-all" }, dmarc: null, error: null },
+  };
+
+  it("get_security_report relays the caller, takes an id, a slug or a report address and answers the owner's detail compactly", async () => {
+    const { getSecurityReport } = await tools();
+    const calls = dashboard(() => Response.json(report));
+    const answer = (await getSecurityReport({ audit: "https://www.nfw.run/en/audit/example.com-05-10-2026?token=hid%20den" }, USER)) as Loose;
+    expect(calls[0].url).toBe(`${DASHBOARD_API_URL}/public-scans/example.com-05-10-2026/security?token=hid%20den`);
+    expect(headerOf(calls[0], "Authorization")).toBe("Bearer backend-token");
+    expect(headerOf(calls[0], "X-NFW-Client-IP")).toBe(USER.relayAs);
+    expect(answer).toMatchObject({
+      ok: true,
+      audit: { requestId: "req-1", host: "www.example.com" },
+      securityScore: { score: 71.5, rulesVersion: "1.0.0", coverage: 0.9, caps: [] },
+      vulnerabilities: { malus: 6, endOfLifeMalus: 5, perTech: [{ tech: "WordPress", malus: 6, cves: 2, kev: 0 }] },
+      distrustedCa: null,
+      transport: { https: true, httpToHttps: { verdict: "permanent", status: 301 }, protocol: "TLSv1.3", legacyProtocols: { tls1_0: false, tls1_1: true } },
+      mixedContent: { total: 1, blockable: ["script: http://example.com/a.js"] },
+      emailAuth: { spf: { all: "-all" }, dmarc: null },
+      caveat: expect.stringContaining("our own measure"),
+    });
+    expect(answer.groups).toEqual([
+      { id: "certificate", points: 20, max: 20, findings: [] },
+      { id: "headers", points: 8, max: 20, findings: ["csp-missing: No Content-Security-Policy", "hsts-missing: No Strict-Transport-Security"] },
+    ]);
+    expect(answer.certificate).toMatchObject({ issuer: expect.stringContaining("Let's Encrypt"), daysToExpiry: 58, key: "EC prime256v1", trustAnchor: "ISRG Root X1", distrust: null });
+    expect(answer.certificate.chain).toEqual(["0: CN=www.example.com (issuer CN=R11; EC prime256v1; ecdsa-with-SHA384)"]);
+    expect(answer.headers.present).toEqual(["xFrameOptions", "xContentTypeOptions"]);
+    expect(answer.headers.missing).toEqual(["strictTransportSecurity", "contentSecurityPolicy", "referrerPolicy", "permissionsPolicy"]);
+    expect(answer.headers.values).toEqual({ "x-frame-options": "SAMEORIGIN" });
+    expect(answer.cookies).toEqual(report.cookies);
+    // Fingerprints are compacted away: the assistant gets the facts, not the hashes.
+    expect(JSON.stringify(answer)).not.toContain("abab");
+    await getSecurityReport({ audit: "req-1" }, USER);
+    expect(calls[1].url).toBe(`${DASHBOARD_API_URL}/public-scans/req-1/security`);
+    await getSecurityReport({ audit: "req-1", token: "hid den" }, USER);
+    expect(calls[2].url).toBe(`${DASHBOARD_API_URL}/public-scans/req-1/security?token=hid%20den`);
+  });
+
+  it("get_security_report answers sign_in_required without a caller (no call made), and the same for an account that is not signed in", async () => {
+    const { getSecurityReport } = await tools();
+    const calls = dashboard(() => Response.json({ ok: false, error: "sign in", code: "sign_in_required" }, { status: 403 }));
+    expect(await getSecurityReport({ audit: "req-1" }, { relayAs: "" })).toMatchObject({ ok: false, status: 403, code: "sign_in_required", hint: expect.stringContaining("API key") });
+    expect(calls).toHaveLength(0);
+    expect(await getSecurityReport({ audit: "req-1" }, { relayAs: `key:${KEY_A}` })).toMatchObject({ ok: false, status: 403, code: "sign_in_required" });
+    expect(await getSecurityReport({ audit: "" }, USER)).toMatchObject({ ok: false, status: 400 });
+  });
+
+  it("get_security_report turns domain_not_verified into a way forward that names get_security_report, and passes not_ready and 404 through", async () => {
+    const { getSecurityReport } = await tools();
+    dashboard(() => Response.json({ ok: false, error: "verify the domain first", code: "domain_not_verified", domain: "example.com", hint: "Add the TXT record." }, { status: 403 }));
+    expect(await getSecurityReport({ audit: "req-1" }, USER)).toMatchObject({
+      ok: false,
+      status: 403,
+      code: "domain_not_verified",
+      domain: "example.com",
+      hint: "Add the TXT record.",
+      next: expect.stringMatching(/verify_domain with domain "example\.com".*check_domain.*get_security_report again/),
+    });
+    dashboard(() => Response.json({ ok: false, error: "verify the domain first", code: "domain_not_verified" }, { status: 403 }));
+    expect(await getSecurityReport({ audit: "req-1" }, USER)).toMatchObject({ hint: expect.stringContaining("Security score itself is public") });
+    dashboard(() => Response.json({ ok: false, error: "not finished", code: "not_ready" }, { status: 409 }));
+    expect(await getSecurityReport({ audit: "req-1" }, USER)).toMatchObject({ ok: false, status: 409, code: "not_ready", hint: expect.stringContaining("get_audit") });
+    dashboard(() => Response.json({ ok: false, error: "not found" }, { status: 404 }));
+    expect(await getSecurityReport({ audit: "nope" }, USER)).toMatchObject({ ok: false, status: 404 });
+  });
+
+  it("get_vulnerabilities keeps its own words when a domain is not verified", async () => {
+    const { getVulnerabilities } = await tools();
+    dashboard(() => Response.json({ ok: false, error: "verify", code: "domain_not_verified", domain: "example.com" }, { status: 403 }));
+    expect(await getVulnerabilities({ audit: "req-1" }, USER)).toMatchObject({
+      hint: expect.stringContaining("known vulnerabilities"),
+      next: expect.stringContaining("get_vulnerabilities again"),
+    });
+  });
+
+  it("run_check ssl answers the score and the owner only flag, and points at verify_domain and get_security_report", async () => {
+    const { getCheck } = await tools();
+    dashboard(() =>
+      Response.json({
+        ok: true,
+        check: {
+          id: "chk-1", tool: "ssl", website: "https://example.com", status: "succeeded", queue: null, estimatedResultSeconds: null,
+          report: { securityScore: { score: 82.5, rulesVersion: "1.0.0" }, ownerOnly: true },
+          error: null, requestedAt: "2026-12-03T10:00:00.000Z", finishedAt: "2026-12-03T10:02:00.000Z", scanner: "1.2.3", pollAfterMs: 2000,
+        },
+      }),
+    );
+    const answer = (await getCheck({ check: "ssl", checkId: "chk-1" }, USER)) as Loose;
+    expect(answer.report).toMatchObject({ securityScore: { score: 82.5, rulesVersion: "1.0.0" }, ownerOnly: true });
+    expect(answer.report.detail).toMatch(/verify_domain[\s\S]*get_security_report/);
+    expect(answer.meaning).toMatch(/Owner only[\s\S]*get_security_report/);
+    expect(JSON.stringify(answer)).not.toMatch(/httpToHttps|tlsProtocol|"certificate"/);
+  });
+
+  it("the redirect check no longer carries the HTTP to HTTPS verdict, even from an older cached answer", async () => {
+    const { getCheck } = await tools();
+    dashboard(() =>
+      Response.json({
+        ok: true,
+        check: {
+          id: "chk-2", tool: "redirect", website: "https://example.com", status: "succeeded", queue: null, estimatedResultSeconds: null,
+          report: { hops: [], hopCount: 0, finalUrl: "https://example.com/", finalStatus: 200, loop: false, hints: [], httpToHttpsStatus: 301, httpToHttpsVerdict: "permanent", wwwCanonicalHost: null, wwwRedirectConsistent: true },
+          error: null, requestedAt: "2026-12-03T10:00:00.000Z", finishedAt: "2026-12-03T10:02:00.000Z", scanner: "1.2.3", pollAfterMs: 2000,
+        },
+      }),
+    );
+    const answer = (await getCheck({ check: "redirect", checkId: "chk-2" }, USER)) as Loose;
+    expect(answer.report).toMatchObject({ finalStatus: 200, wwwRedirectConsistent: true });
+    expect(answer.report).not.toHaveProperty("httpToHttpsStatus");
+    expect(answer.report).not.toHaveProperty("httpToHttpsVerdict");
+  });
+
+  it("get_security_score_rules gives the rules 1.0.0 exactly: the groups, the caps, the CVE malus, the rescaling and the sources", async () => {
+    const { getSecurityScoreRules, SECURITY_SCORE_RULES } = await tools();
+    const answer = (await getSecurityScoreRules({})) as Loose;
+    expect(answer).toMatchObject({ ok: true, current: "1.0.0", meaning: expect.stringMatching(/our own[\s\S]*not an industry standard/), visibility: expect.stringContaining("get_security_report") });
+    const max = Object.fromEntries(SECURITY_SCORE_RULES.groups.map((g) => [g.id, g.max]));
+    expect(max).toEqual({ certificate: 20, tls: 15, https: 15, mixedContent: 10, headers: 20, cookies: 5, email: 10, ipReputation: 5 });
+    expect(Object.values(max).reduce((a, b) => a + b, 0)).toBe(100);
+    expect(Object.fromEntries(SECURITY_SCORE_RULES.caps.map((c) => [c.id, c.cap]))).toEqual({ "no-https": 20, "invalid-certificate": 30, "compromised-ca": 30, "legacy-protocol-only": 50 });
+    expect(SECURITY_SCORE_RULES.vulnerabilities).toMatchObject({
+      perCve: { critical: 8, high: 4, medium: 1.5, low: 0.5, unknown: 1 },
+      perTechnologyCap: 25,
+      totalCap: 50,
+      endOfLife: expect.stringContaining("5 points"),
+      multipliers: expect.stringMatching(/x2.*Known Exploited.*x1\.5/),
+      counted: expect.stringContaining("possible matches count 0"),
+    });
+    expect(SECURITY_SCORE_RULES.coverage).toMatch(/rescaled/);
+    expect(SECURITY_SCORE_RULES.sources.map((x) => x.name).join(" ")).toMatch(/SSL Labs[\s\S]*Mozilla[\s\S]*NVD[\s\S]*CISA/);
+    // The headers' deductions add up to the group's 20 points.
+    expect(JSON.stringify(SECURITY_SCORE_RULES.groups.find((g) => g.id === "headers"))).toMatch(/Strict-Transport-Security: 6[\s\S]*Content-Security-Policy[\s\S]*: 6[\s\S]*4[\s\S]*: 2[\s\S]*: 2/);
+    expect(answer.methodUrl).toMatch(/state-of-the-web\/method#security-score$/);
+    expect(((await getSecurityScoreRules({ locale: "it" })) as Loose).methodUrl).toMatch(/#punteggio-sicurezza$/);
+    expect(((await getSecurityScoreRules({ locale: "it" })) as Loose).changelogUrl).toMatch(/\/stato-del-web\/punteggio-sicurezza\/changelog$/);
+  });
+
+  it("annotates the two tools as read only and closed world", async () => {
+    const { toolAnnotations, MCP_TOOLS } = await import("../src/mcp/definitions.js");
+    for (const name of ["get_security_report", "get_security_score_rules"] as const) {
+      expect(MCP_TOOLS).toHaveProperty(name);
+      expect(toolAnnotations(name)).toMatchObject({ readOnlyHint: true, destructiveHint: false, openWorldHint: false });
+    }
+  });
+});
+
 describe("lookup_cve input matches the backend's limits", () => {
   it("refuses a version longer than 50 characters before calling the backend", async () => {
     const { MCP_TOOLS } = await import("../src/mcp/definitions.js");

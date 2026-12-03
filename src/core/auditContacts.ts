@@ -31,6 +31,8 @@ export type ContactsPart =
       emails: string[];
       /** Non empty groups only, each kind once. */
       channels: { group: ChannelGroup; kinds: string[] }[];
+      /** Each channel the page links to, with its link and account when the audit carries them (audits from 3 December 2026 on; `null` before). Never a phone or an email. */
+      channelLinks: { group: ChannelGroup; kind: string; url: string | null; handle: string | null }[];
       /** Nothing at all shown: no phone, no email, no channel. */
       nothing: boolean;
       renderIssues: RenderIssueView[];
@@ -134,6 +136,9 @@ export function contactsPart(page: Pick<PublicScanPage, "contacts"> | null | und
     phones: view.hasPhone && phones.length === 0 ? ["unknown"] : phones,
     emails: view.hasEmail && emails.length === 0 ? ["unknown"] : emails,
     channels,
+    channelLinks: (["messaging", "social", "reviews"] as const).flatMap((group) =>
+      dedupe(view.channels[group], (c) => `${c.kind}|${c.url ?? ""}`).map((c) => ({ group, kind: c.kind, url: c.url ?? null, handle: c.handle ?? null })),
+    ),
     nothing: !view.hasPhone && !view.hasEmail && channels.length === 0,
     renderIssues: dedupe(view.renderIssues, (i) => `${i.kind}:${i.issue}`),
     phoneNotAboveFoldOnMobile: view.phoneNotAboveFoldOnMobile,
