@@ -37,7 +37,7 @@ export function slugifyName(name: string): string {
  * (`scannerVersion`, e.g. "1.1.0"), or `null` for a scan from before it
  * recorded one. Never derived from dates: the dashboard is the source.
  */
-export const scanVersion = (scan: ScanRef): string | null =>
+export const scanVersion = (scan: Pick<ScanRef, "scannerVersion">): string | null =>
   scan.scannerVersion ?? null;
 
 /** `<city>-<level>-<month>-<year>`: the slug before the version was part of it. */

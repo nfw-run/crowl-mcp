@@ -63,7 +63,7 @@ import {
   scanArchive,
   type ScanArchive,
 } from "../core/openData.js";
-import { auditPages } from "../core/publicScans.js";
+import { readAuditPages } from "../core/publicScans.js";
 import { cleanLead, insertLead, pingLead } from "../core/contactLeads.js";
 import {
   methodologyAttribution,
@@ -200,6 +200,68 @@ const notAudited = (site: SiteInfo): ToolError => ({
 
 const UNREACHABLE: ToolError = { ok: false, status: 503, error: "The audit service cannot be reached right now." };
 
+/**
+ * The JSON object of a 2xx answer, or `null` when the body is not one (a gateway's HTML page, a
+ * truncated answer, `null`): such an answer is not the dashboard's, and the tool says the service
+ * cannot be reached rather than throwing.
+ */
+async function jsonBody<T>(response: Response): Promise<T | null> {
+  const body: unknown = await response.json().catch(() => null);
+  return body !== null && typeof body === "object" && !Array.isArray(body) ? (body as T) : null;
+}
+
+/**
+ * A scan read by id. `division` is `null` once a later divisions load removed
+ * the division (its id is gone too): such a scan still has its figures, but no
+ * place, no other scans of the place, and a report address only if it has a slug.
+ */
+type ScanState = Omit<ScanStateResponse, "division"> & { division: ScanStateResponse["division"] | null };
+
+/** A scan as the tools read it: at least its id, its status and a division (or `null`, see `ScanState`). */
+function isScanState(scan: ScanState | null): scan is ScanState {
+  return (
+    scan !== null &&
+    typeof scan.scanId === "string" &&
+    typeof scan.status === "string" &&
+    (scan.division === null || typeof scan.division?.id === "string")
+  );
+}
+
+const hasDivision = (scan: ScanState): scan is ScanStateResponse => scan.division !== null;
+
+/** What a scan of a removed division is called in an answer. */
+const UNKNOWN_PLACE: Record<Locale, string> = { en: "(unknown place)", it: "(luogo sconosciuto)" };
+
+const placeOf = (scan: ScanState, locale: Locale): string => scan.division?.name ?? UNKNOWN_PLACE[locale];
+
+/** The scan's own address on nfw.run; `null` for a scan of a removed division that has no slug. */
+function ownScanPath(scan: ScanState): `/state-of-the-web/${string}` | null {
+  if (hasDivision(scan)) return scanPath(scan);
+  return scan.slug ? `/state-of-the-web/${scan.slug}` : null;
+}
+
+/** Where the scan's report is read: the place's page for its newest finished scan, else the scan's own address. */
+function scanReportPath(scan: ScanState, siblings: readonly ScanWithStats[]): `/state-of-the-web/${string}` | null {
+  return hasDivision(scan) ? reportPath(scan, siblings) : ownScanPath(scan);
+}
+
+/**
+ * The scan's open-data deposit. Its addresses are built from the scan's slug,
+ * which a scan of a removed division without a slug does not have: none then.
+ * (`scanSlug` reads the division only when the slug is missing.)
+ */
+function archiveOf(scan: ScanState) {
+  if (hasDivision(scan)) return scanArchive(scan);
+  return scan.slug ? scanArchive(scan as ScanStateResponse) : null;
+}
+
+/** A finished scan's other scans of its place (none for a removed division); `[]` when the list cannot be read. */
+async function finishedSiblings(scan: ScanState): Promise<ScanWithStats[]> {
+  if (scan.status !== "finished" || !hasDivision(scan)) return [];
+  const siblings = await listScans(scan.division.id);
+  return Array.isArray(siblings) ? siblings.filter((s) => s.status === "finished") : [];
+}
+
 /** The report's address on nfw.run, once the audit has a page. */
 function auditUrl(site: SiteInfo, slug: string | null, locale: Locale): string | null {
   return slug ? site.urls.auditReport(slug, locale) : null;
@@ -237,7 +299,9 @@ export async function startAudit(
     return UNREACHABLE;
   }
   if (!response.ok) return refusal(response, true);
-  const data = (await response.json()) as PublicScanResponse;
+  const data = await jsonBody<PublicScanResponse>(response);
+  // Without a request id there is nothing get_audit could follow: not a started audit.
+  if (!data || typeof data.requestId !== "string" || !data.requestId) return UNREACHABLE;
   return {
     ok: true as const,
     requestId: data.requestId,
@@ -259,19 +323,23 @@ const AI_CRAWLABILITY_SCORE_MEANING: Record<Locale, string> = {
 };
 
 /** What the audit says about technology versions: the dashboard decides, by the key's priority. */
-const TECHNOLOGIES_NOTE =
-  "Version numbers only for an API key of priority 4 or higher; otherwise names and categories. A technology without a version here means the key does not see them, not that none was detected.";
+const TECHNOLOGIES_NOTE: Record<Locale, string> = {
+  en: "Version numbers only for an API key of priority 4 or higher; otherwise names and categories. A technology without a version here means the key does not see them, not that none was detected.",
+  it: "I numeri di versione solo per una chiave API di priorità 4 o superiore; altrimenti nomi e categorie. Una tecnologia senza versione qui vuol dire che la chiave non le vede, non che non ne sia stata rilevata una.",
+};
 
 /** What the audit says about security: the score is public, what is behind it is not. */
-const SECURITY_SCORE_NOTE =
-  "securityScore is the Security score (0 to 100, rules in get_security_score_rules), our own measure. Only the score is public: the certificate, TLS, HTTPS redirect, security headers, cookies and email records behind it are for the verified owner of the domain (verify_domain, check_domain, then get_security_report). A null score was not computed for this audit.";
+const SECURITY_SCORE_NOTE: Record<Locale, string> = {
+  en: "securityScore is the Security score (0 to 100, rules in get_security_score_rules), our own measure. Only the score is public: the certificate, TLS, HTTPS redirect, security headers, cookies and email records behind it are for the verified owner of the domain (verify_domain, check_domain, then get_security_report). A null score was not computed for this audit.",
+  it: "securityScore è il punteggio di sicurezza (da 0 a 100, regole in get_security_score_rules), una nostra misura. Solo il punteggio è pubblico: certificato, TLS, redirect HTTPS, header di sicurezza, cookie e record email che stanno dietro sono riservati al proprietario verificato del dominio (verify_domain, check_domain, poi get_security_report). Un punteggio null non è stato calcolato per questo audit.",
+};
 
 /** The site block of an audit, with the rule on technology versions. */
-function siteOf(result: Parameters<typeof auditProfileOf>[0]) {
+function siteOf(result: Parameters<typeof auditProfileOf>[0], locale: Locale) {
   return {
     ...auditProfileOf(result, Date.now(), { keepVersions: true }),
-    technologiesNote: TECHNOLOGIES_NOTE,
-    securityScoreNote: SECURITY_SCORE_NOTE,
+    technologiesNote: TECHNOLOGIES_NOTE[locale],
+    securityScoreNote: SECURITY_SCORE_NOTE[locale],
   };
 }
 
@@ -288,27 +356,29 @@ function contactFor(site: SiteInfo, locale: Locale) {
       locale === "it"
         ? "Se la persona chiede di essere ricontattata o di avere un preventivo, usa lo strumento request_quote: mostra prima il link alla privacy policy e chiedi il suo consenso."
         : "If the person asks to be contacted or quoted, use the request_quote tool: show the privacy policy link first and ask for their consent.",
-    prices: "Call get_prices for starting prices.",
+    prices: locale === "it" ? "Usa get_prices per i prezzi di partenza." : "Call get_prices for starting prices.",
   };
 }
 
 /* ---------- check details (toolReports) ---------- */
 
 /** What the `ssl` check tells everyone but the verified owner of the domain. */
-const SSL_OWNER_ONLY_NOTE =
-  "The certificate, TLS protocol, HTTPS redirect and mixed content of a site are owner only; the Security score is the only public figure. To see the detail: verify_domain with the site's domain, check_domain once the DNS record is live, then get_security_report with the audit's requestId.";
+const SSL_OWNER_ONLY_NOTE: Record<Locale, string> = {
+  en: "The certificate, TLS protocol, HTTPS redirect and mixed content of a site are owner only; the Security score is the only public figure. To see the detail: verify_domain with the site's domain, check_domain once the DNS record is live, then get_security_report with the audit's requestId.",
+  it: "Certificato, protocollo TLS, redirect HTTPS e contenuti misti di un sito sono riservati al proprietario; il punteggio di sicurezza è l'unica cifra pubblica. Per vedere il dettaglio: verify_domain con il dominio del sito, check_domain quando il record DNS è attivo, poi get_security_report con il requestId dell'audit.",
+};
 
 /**
  * A check's report as an assistant may see it. The `ssl` report is the Security
  * score and the owner only flag, whatever the dashboard sent (never a certificate or
  * TLS fact); the redirect report no longer carries the HTTP to HTTPS verdict.
  */
-function publicReportOf(tool: string, report: unknown): unknown {
+function publicReportOf(tool: string, report: unknown, locale: Locale = "en"): unknown {
   if (tool === "ssl") {
     const raw = report && typeof report === "object" ? (report as { securityScore?: { score?: unknown; rulesVersion?: unknown } | null }).securityScore : null;
     const securityScore =
       raw && typeof raw.score === "number" && typeof raw.rulesVersion === "string" ? { score: raw.score, rulesVersion: raw.rulesVersion } : null;
-    return { securityScore, ownerOnly: true as const, detail: SSL_OWNER_ONLY_NOTE };
+    return { securityScore, ownerOnly: true as const, detail: SSL_OWNER_ONLY_NOTE[locale] };
   }
   if (tool === "redirect" && report && typeof report === "object") {
     const { httpToHttpsStatus: _status, httpToHttpsVerdict: _verdict, ...rest } = report as Record<string, unknown>;
@@ -321,8 +391,10 @@ function publicReportOf(tool: string, report: unknown): unknown {
 export const CHECK_LIST_CAP = 25;
 export const CHECK_TECHNOLOGIES_CAP = 60;
 
-const REBUILT_NOTE =
-  "This audit is from before 19 November 2026: it did not record llms.txt, robots.txt and sitemap, structured data, meta tags and redirects in detail (those checks are not_recorded). A new audit (start_audit) records them.";
+const REBUILT_NOTE: Record<Locale, string> = {
+  en: "This audit is from before 19 November 2026: it did not record llms.txt, robots.txt and sitemap, structured data, meta tags and redirects in detail (those checks are not_recorded). A new audit (start_audit) records them.",
+  it: "Questo audit è precedente al 19 novembre 2026: non registrava nel dettaglio llms.txt, robots.txt e sitemap, dati strutturati, meta tag e redirect (quei controlli sono not_recorded). Un nuovo audit (start_audit) li registra.",
+};
 
 /**
  * A report as the dashboard gave it, with every list cut to `CHECK_LIST_CAP`
@@ -354,13 +426,13 @@ function capped(value: unknown, path: string, truncated: Record<string, number>)
  * dashboard sent none (an older dashboard, a content policy audit, or a run that
  * ended with nothing), never an error.
  */
-export function checkDetailsOf(reports: PublicScanToolReports | null | undefined) {
+export function checkDetailsOf(reports: PublicScanToolReports | null | undefined, locale: Locale = "en") {
   if (!reports) return null;
   const truncated: Record<string, number> = {};
   const checks: Record<string, { status: string; report?: unknown }> = {};
   for (const [tool, check] of Object.entries(reports.checks)) {
     if (!check) continue;
-    let report: unknown = publicReportOf(tool, check.report);
+    let report: unknown = publicReportOf(tool, check.report, locale);
     // The order of the spam lists is not guaranteed by the dashboard.
     if (tool === "blacklist" && report && typeof report === "object" && Array.isArray((report as { lists?: unknown }).lists)) {
       const lists = [...(report as { lists: { list: string }[] }).lists].sort((a, b) => a.list.localeCompare(b.list, "en"));
@@ -373,11 +445,17 @@ export function checkDetailsOf(reports: PublicScanToolReports | null | undefined
   }
   return {
     source: reports.source,
-    ...(reports.source === "rebuilt" ? { note: REBUILT_NOTE } : {}),
+    ...(reports.source === "rebuilt" ? { note: REBUILT_NOTE[locale] } : {}),
     checks,
-    ...(checks.techs?.report ? { technologiesNote: TECHNOLOGIES_NOTE } : {}),
+    ...(checks.techs?.report ? { technologiesNote: TECHNOLOGIES_NOTE[locale] } : {}),
     ...(Object.keys(truncated).length > 0
-      ? { truncated, truncatedNote: `Lists are cut to ${CHECK_LIST_CAP} entries (technologies ${CHECK_TECHNOLOGIES_CAP}); truncated gives the full count of each cut list.` }
+      ? {
+          truncated,
+          truncatedNote:
+            locale === "it"
+              ? `Le liste sono tagliate a ${CHECK_LIST_CAP} voci (tecnologie ${CHECK_TECHNOLOGIES_CAP}); truncated dà il numero totale di ogni lista tagliata.`
+              : `Lists are cut to ${CHECK_LIST_CAP} entries (technologies ${CHECK_TECHNOLOGIES_CAP}); truncated gives the full count of each cut list.`,
+        }
       : {}),
   };
 }
@@ -427,7 +505,14 @@ function contactsBlockOf(result: Parameters<typeof mainPageOf>[0], locale: Local
   const { contacts, forms, contactPage } = section;
   const notMeasured = (state: "absent" | "unmeasured") => ({
     state: "notMeasured" as const,
-    reason: state === "absent" ? "The audit predates contacts and forms (21 October 2026)." : "The page was not measured.",
+    reason:
+      locale === "it"
+        ? state === "absent"
+          ? "L'audit è precedente a contatti e moduli (21 ottobre 2026)."
+          : "La pagina non è stata misurata."
+        : state === "absent"
+          ? "The audit predates contacts and forms (21 October 2026)."
+          : "The page was not measured.",
   });
   return {
     contacts:
@@ -488,7 +573,8 @@ async function readAudit(requestId: string, context?: ToolContext): Promise<{ da
     return UNREACHABLE;
   }
   if (!response.ok) return refusal(response);
-  const data = (await response.json()) as PublicScanResponse;
+  const data = await jsonBody<PublicScanResponse>(response);
+  if (!data || typeof data.website !== "string") return UNREACHABLE;
   if (await isOptedOut(data.website)) return OPTED_OUT;
   // Refused by the content policy: say it was not audited, without the site.
   if (data.hidden) return notAudited(await siteInfo());
@@ -517,11 +603,14 @@ export async function getAudit(
       queuePosition: data.queue?.position ?? null,
       estimatedResultSeconds: data.estimatedResultSeconds,
       pollAfterMs: data.pollAfterMs,
-      next: "Call get_audit with this requestId to follow the audit.",
+      next:
+        locale === "it"
+          ? "Chiama di nuovo get_audit con questo requestId per seguire l'audit."
+          : "Call get_audit with this requestId to follow the audit.",
     };
   }
   if (data.status === "failed" || !data.result) {
-    return { ...base, error: data.error ?? data.result?.error ?? "The audit did not finish." };
+    return { ...base, error: data.error ?? data.result?.error ?? (locale === "it" ? "L'audit non è terminato." : "The audit did not finish.") };
   }
 
   const result = homepageResult(data.result);
@@ -562,13 +651,13 @@ export async function getAudit(
     /** Every check the audit could judge, in the report's order: the same checklist a visitor reads. */
     checks: siteChecks.map((check) => checkRowOf(check, checks)),
     /** What the site runs on, how it is served, tracked and secured. A group the audit did not record is null and named in notRecorded. */
-    site: siteOf(result),
+    site: siteOf(result, locale),
     /** How a visitor can reach the business: contacts, channels and forms of the main page, never the numbers or addresses themselves. */
     contacts: contactsBlockOf(result, locale),
     /** Each check's own report (llms.txt, structured data, meta tags, robots.txt and sitemap, redirects, certificate, spam lists, server response time, technologies), as the single check tools give it; null when the dashboard sent none. */
-    checkDetails: checkDetailsOf(data.toolReports),
+    checkDetails: checkDetailsOf(data.toolReports, locale),
     /** The business category, place, city benchmark, local ranking, earlier audits, safety tags and screenshot index; each null on an audit that has none. */
-    ...auditExtrasOf(data.result, data.history, data.requestId),
+    ...auditExtrasOf(data.result, data.history, data.requestId, locale),
     reportUrl: auditUrl(site, data.slug, locale),
     contact: contactFor(site, locale),
   };
@@ -671,7 +760,8 @@ async function readCheck(check: AuditToolId, id: string, context?: ToolContext, 
     return UNREACHABLE;
   }
   if (!response.ok) return refusal(response);
-  const data = ((await response.json()) as AuditToolCheckResponse).check;
+  const data = (await jsonBody<AuditToolCheckResponse>(response))?.check;
+  if (!data || typeof data !== "object" || typeof data.website !== "string") return UNREACHABLE;
   if (await isOptedOut(data.website)) return OPTED_OUT;
   const truncated: Record<string, number> = {};
   const report = data.report ? capped(publicReportOf(check, data.report), check, truncated) : null;
@@ -750,7 +840,8 @@ export async function runCheck(
   }
   if (response.status === 501) return { ok: false as const, status: 501, error: "This tool is coming soon." };
   if (!response.ok) return refusal(response, true);
-  const data = (await response.json()) as AuditToolCreateResponse;
+  const data = await jsonBody<AuditToolCreateResponse>(response);
+  if (!data?.check || typeof data.check !== "object" || typeof data.check.id !== "string") return UNREACHABLE;
   const started = data.check;
   const own = { created: data.created, page };
 
@@ -802,7 +893,8 @@ export async function findAudit({ host, locale = "en" }: { host: string; locale?
   if (!site) return { ok: false as const, error: "That is not a host: write it like example.com." };
   if (await isOptedOut(`https://${site}`)) return OPTED_OUT;
   const { urls } = await siteInfo();
-  for (const page of await auditPages(300, { only: site })) {
+  const { pages, complete } = await readAuditPages(300, { only: site });
+  for (const page of pages) {
     if (!page.indexable || auditSiteKey(`https://${page.host}`) !== site) continue;
     return {
       ok: true as const,
@@ -814,6 +906,8 @@ export async function findAudit({ host, locale = "en" }: { host: string; locale?
       next: "Call get_audit with this requestId for its scores and fixes.",
     };
   }
+  // The list could not be read to its end: "no audit yet" would be a guess, and would prompt a needless start_audit.
+  if (!complete) return UNREACHABLE;
   return { ok: true as const, found: false as const, next: "No public audit of this site yet: start_audit makes one." };
 }
 
@@ -838,6 +932,9 @@ export async function searchDivisions({
   level?: DivisionLevel;
   limit?: number;
 }) {
+  const name = term.trim();
+  // A blank term would search nothing, and "." or ".." would leave the search path (URLs resolve them, even encoded).
+  if (!name || /^\.+$/.test(name)) return { ok: false as const, status: 400, error: "term must be a place name, e.g. Verona" };
   const query = new URLSearchParams();
   if (country) query.set("country", country);
   if (level) query.set("level", level);
@@ -845,13 +942,14 @@ export async function searchDivisions({
   let response: Response;
   try {
     response = await dashboardFetch(
-      `${DASHBOARD_API_URL}/divisions/search-norm/${encodeURIComponent(term.trim())}?${query}`,
+      `${DASHBOARD_API_URL}/divisions/search-norm/${encodeURIComponent(name)}?${query}`,
     );
   } catch {
     return UNREACHABLE;
   }
   if (!response.ok) return refusal(response);
-  const data = (await response.json()) as DivisionSearchResponse;
+  const data = await jsonBody<DivisionSearchResponse>(response);
+  if (!data || !Array.isArray(data.divisions)) return UNREACHABLE;
   return {
     ok: true as const,
     term: data.term,
@@ -873,7 +971,7 @@ const normalize = (value: string) =>
 
 /** Every scan, newest first, optionally of one division; `null` when the dashboard fails. */
 async function listScans(divisionId?: string): Promise<ScanWithStats[] | "unreachable" | Response> {
-  const query = new URLSearchParams({ limit: "200" });
+  const query = new URLSearchParams({ limit: "2000" });
   if (divisionId) query.set("divisionId", divisionId);
   let response: Response;
   try {
@@ -882,7 +980,10 @@ async function listScans(divisionId?: string): Promise<ScanWithStats[] | "unreac
     return "unreachable";
   }
   if (!response.ok) return response;
-  return ((await response.json()) as ScanListResponse).scans ?? [];
+  const data = await jsonBody<ScanListResponse>(response);
+  if (!data) return "unreachable";
+  // A scan whose division was removed (`division: null`) belongs to no place: no name or id finds it, so it is left out.
+  return Array.isArray(data.scans) ? data.scans.filter((scan) => typeof scan?.division?.id === "string") : [];
 }
 
 export async function findScan({
@@ -1091,7 +1192,8 @@ async function countryFigures(scanId: string, locale: Locale) {
     return { found: false as const, error: UNREACHABLE.error };
   }
   if (!response.ok) return { found: false as const, error: (await refusal(response)).error };
-  const data = (await response.json()) as NationalAverageResponse;
+  const data = await jsonBody<NationalAverageResponse>(response);
+  if (!data) return { found: false as const, error: UNREACHABLE.error };
   if (data.divisions === 0) {
     return { found: false as const, note: "No finished scan of that country yet to average." };
   }
@@ -1149,16 +1251,18 @@ export async function getScan({
     return UNREACHABLE;
   }
   if (!response.ok) return refusal(response);
-  const scan = (await response.json()) as ScanStateResponse;
-  const siblings = scan.status === "finished" ? await listScans(scan.division.id) : [];
-  const finished = Array.isArray(siblings) ? siblings.filter((s) => s.status === "finished") : [];
-  const archive = scanArchive(scan);
+  const scan = await jsonBody<ScanState>(response);
+  if (!isScanState(scan)) return UNREACHABLE;
+  const finished = await finishedSiblings(scan);
+  const reportAt = scan.status === "finished" ? scanReportPath(scan, finished) : null;
+  const ownAt = scan.status === "finished" ? ownScanPath(scan) : null;
+  const archive = archiveOf(scan);
   const { urls } = await siteInfo();
   const meth = await content.get("methodology");
   return {
     ok: true as const,
     scanId: scan.scanId,
-    slug: scanSlug(scan),
+    slug: hasDivision(scan) ? scanSlug(scan) : scan.slug,
     status: scan.status,
     /** Figures of a scan that is not finished are provisional and still moving. */
     final: scan.status === "finished",
@@ -1170,14 +1274,14 @@ export async function getScan({
     progress: { total: scan.total, done: scan.done, failed: scan.failed, remaining: scan.remaining },
     ...summarizeStats(scan.stats, sections, locale),
     ...(compareToCountry ? { country: await countryFigures(scan.scanId, locale) } : {}),
-    reportUrl: scan.status === "finished" ? urls.scanReport(reportPath(scan, finished), locale) : null,
+    reportUrl: reportAt ? urls.scanReport(reportAt, locale) : null,
     archive: archiveAnswer(archive),
     citation: methodologyCitation(meth, locale, {
-      place: scan.division.name,
+      place: placeOf(scan, locale),
       period: scan.period,
       scannerVersion: scanVersion(scan),
       datasetDate: scan.fileCreatedAt ?? null,
-      reportUrl: scan.status === "finished" ? urls.scanReport(scanPath(scan), locale) : null,
+      reportUrl: ownAt ? urls.scanReport(ownAt, locale) : null,
       doi: archive?.doi ?? null,
     }),
     next: compareToCountry
@@ -1239,6 +1343,16 @@ function metricOf(stats: ScanStats, metric: PlaceMetric): number | null {
   }
 }
 
+/**
+ * The scanner line of a version: "1.2.1" is line "1.2". Patches of one minor are
+ * comparable (the methodology and the dashboard's rankings pool them); a new minor
+ * changes the instrument. `null` for a scan with no recorded version.
+ */
+export const scannerLine = (version: string | null | undefined): string | null => {
+  const match = /^(\d+)\.(\d+)(?:\.\d+)?/.exec(version ?? "");
+  return match ? `${match[1]}.${match[2]}` : null;
+};
+
 /** The finished scans of a place by name or id, newest first; or an answer when the place is unknown or ambiguous. */
 async function finishedScansOf(selector: {
   place?: string;
@@ -1246,18 +1360,25 @@ async function finishedScansOf(selector: {
 }): Promise<{ answer: Record<string, unknown> & { ok: boolean } } | { scans: ScanWithStats[] }> {
   const resolved = await resolveScanId(selector);
   if ("answer" in resolved) return { answer: resolved.answer };
-  const listed = await listScans();
+  let divisionId = selector.divisionId;
+  if (!divisionId) {
+    const everyone = await listScans();
+    if (everyone === "unreachable") return { answer: UNREACHABLE };
+    if (!Array.isArray(everyone)) return { answer: await refusal(everyone) };
+    divisionId = everyone.find((scan) => scan.scanId === resolved.scanId)?.division.id;
+  }
+  if (!divisionId) return { scans: [] };
+  // The place's own scans: the unscoped list is cut to the newest 200 scans of every place, which dropped a place's older ones.
+  const listed = await listScans(divisionId);
   if (listed === "unreachable") return { answer: UNREACHABLE };
   if (!Array.isArray(listed)) return { answer: await refusal(listed) };
-  const first = listed.find((scan) => scan.scanId === resolved.scanId);
-  const divisionId = first?.division.id;
   const scans = listed
-    .filter((scan) => scan.status === "finished" && divisionId && scan.division.id === divisionId)
+    .filter((scan) => scan.status === "finished" && scan.division.id === divisionId)
     .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
   return { scans };
 }
 
-async function fetchScan(scanId: string): Promise<ScanStateResponse | ToolError> {
+async function fetchScan(scanId: string): Promise<ScanState | ToolError> {
   let response: Response;
   try {
     response = await dashboardFetch(`${DASHBOARD_API_URL}/scans/${encodeURIComponent(scanId)}`, {
@@ -1267,7 +1388,8 @@ async function fetchScan(scanId: string): Promise<ScanStateResponse | ToolError>
     return UNREACHABLE;
   }
   if (!response.ok) return refusal(response);
-  return (await response.json()) as ScanStateResponse;
+  const scan = await jsonBody<ScanState>(response);
+  return isScanState(scan) ? scan : UNREACHABLE;
 }
 
 const CONTACT_BREAKDOWN_NOTE: Record<Locale, string> = {
@@ -1299,14 +1421,15 @@ export async function getScanBreakdown({
     return UNREACHABLE;
   }
   if (!response.ok) return refusal(response);
-  const breakdown = (await response.json()) as Record<string, unknown>;
+  const breakdown = await jsonBody<Record<string, unknown>>(response);
+  if (!breakdown) return UNREACHABLE;
   const scan = await fetchScan(resolved.scanId);
   const { urls } = await siteInfo();
   const meth = await content.get("methodology");
   const meta =
     "scanId" in scan
       ? {
-          place: scan.division.name,
+          place: placeOf(scan, locale),
           period: scan.period,
           scannerVersion: scanVersion(scan),
           dataset: { fileCreatedAt: scan.fileCreatedAt ?? null },
@@ -1362,16 +1485,19 @@ export async function rankPlaces({
     return UNREACHABLE;
   }
   if (!response.ok) return refusal(response);
-  const ranking = (await response.json()) as Record<string, unknown>;
+  const ranking = await jsonBody<Record<string, unknown>>(response);
+  if (!ranking) return UNREACHABLE;
   const { urls } = await siteInfo();
   const meth = await content.get("methodology");
+  const line = scannerLine(typeof ranking.scannerVersion === "string" ? ranking.scannerVersion : null);
   return {
     ...ranking,
     ok: true as const,
+    ...(line ? { scannerLine: `${line}.x` } : {}),
     note:
       locale === "en"
-        ? "A ranking of measured business websites in an Overture Maps sample at one scanner version: not the quality of a place or of its businesses."
-        : "Una classifica di siti di aziende misurati in un campione di Overture Maps con una versione dello scanner: non la qualità di un luogo o delle sue aziende.",
+        ? "A ranking of measured business websites in an Overture Maps sample on one scanner line (patches of a minor, such as 1.2.0 and 1.2.1, are ranked together; scannerVersion is the highest patch among them): not the quality of a place or of its businesses."
+        : "Una classifica di siti di aziende misurati in un campione di Overture Maps su una linea dello scanner (le patch di una minor, come 1.2.0 e 1.2.1, sono classificate insieme; scannerVersion è la patch più alta tra loro): non la qualità di un luogo o delle sue aziende.",
     citation: methodologyCitation(meth, locale),
     methodUrl: urls.page("/state-of-the-web/method", locale),
   };
@@ -1408,24 +1534,28 @@ export async function comparePlaces({
   if (a.scans.length === 0 || b.scans.length === 0) {
     return { ok: true as const, found: false, next: "A place needs a finished scan: find_scan says which places have one." };
   }
-  const versionsB = new Set(b.scans.map((s) => scanVersion(s)));
-  const common = (scannerVersion ? [scannerVersion] : a.scans.map((s) => scanVersion(s))).find(
-    (v): v is string => v !== null && versionsB.has(v) && a.scans.some((s) => scanVersion(s) === v),
+  const lineOf = (scan: ScanWithStats) => scannerLine(scanVersion(scan));
+  const linesB = new Set(b.scans.map(lineOf));
+  const wanted = scannerVersion ? scannerLine(scannerVersion) : undefined;
+  // The newest line both places have a scan on (a patch of a minor compares with the minor), or the one asked for.
+  const common = (wanted !== undefined ? [wanted] : a.scans.map(lineOf)).find(
+    (line): line is string => line !== null && linesB.has(line) && a.scans.some((s) => lineOf(s) === line),
   );
+  const versionsOf = (scans: ScanWithStats[]) => [...new Set(scans.map((s) => scanVersion(s)))];
   if (!common) {
     return {
       ok: true as const,
       comparable: false,
       reason:
         locale === "en"
-          ? "The two places have no finished scan in common on one scanner version, and figures from different versions do not compare."
-          : "I due luoghi non hanno un'analisi conclusa con la stessa versione dello scanner, e le cifre di versioni diverse non si confrontano.",
-      placeA: { place: placeA, scannerVersions: [...new Set(a.scans.map((s) => scanVersion(s)))] },
-      placeB: { place: placeB, scannerVersions: [...versionsB] },
+          ? "The two places have no finished scan in common on one scanner line (the same major and minor version, patches included), and figures from different versions do not compare."
+          : "I due luoghi non hanno un'analisi conclusa sulla stessa linea dello scanner (stessa versione maggiore e minore, patch incluse), e le cifre di versioni diverse non si confrontano.",
+      placeA: { place: placeA, scannerVersions: versionsOf(a.scans) },
+      placeB: { place: placeB, scannerVersions: versionsOf(b.scans) },
     };
   }
-  const scanA = a.scans.find((s) => scanVersion(s) === common)!;
-  const scanB = b.scans.find((s) => scanVersion(s) === common)!;
+  const scanA = a.scans.find((s) => lineOf(s) === common)!;
+  const scanB = b.scans.find((s) => lineOf(s) === common)!;
   const rows = COMPARED.map(({ metric, label }) => {
     const va = metricOf(scanA.stats, metric);
     const vb = metricOf(scanB.stats, metric);
@@ -1458,9 +1588,14 @@ export async function comparePlaces({
   return {
     ok: true as const,
     comparable: true,
-    scannerVersion: common,
-    placeA: { place: nameA, scanId: scanA.scanId, period: scanA.period, workingSites: scanA.stats.sites.working, reportUrl: reportA },
-    placeB: { place: nameB, scanId: scanB.scanId, period: scanB.period, workingSites: scanB.stats.sites.working, reportUrl: reportB },
+    scannerLine: `${common}.x`,
+    scannerVersion: scanVersion(scanA) === scanVersion(scanB) ? scanVersion(scanA) : null,
+    groupingNote:
+      locale === "en"
+        ? `Scans are grouped by scanner line: ${common}.x patches compare with each one. Each place's own version is in placeA and placeB.`
+        : `Le analisi sono raggruppate per linea dello scanner: le patch ${common}.x si confrontano tra loro. La versione di ciascun luogo è in placeA e placeB.`,
+    placeA: { place: nameA, scanId: scanA.scanId, period: scanA.period, scannerVersion: scanVersion(scanA), workingSites: scanA.stats.sites.working, reportUrl: reportA },
+    placeB: { place: nameB, scanId: scanB.scanId, period: scanB.period, scannerVersion: scanVersion(scanB), workingSites: scanB.stats.sites.working, reportUrl: reportB },
     toleranceNote:
       locale === "en"
         ? `A difference within ${COMPARISON_TOLERANCE * 100}% counts as in line.`
@@ -1487,22 +1622,26 @@ export async function getTrend({
   const found = await finishedScansOf({ place, divisionId });
   if ("answer" in found) return found.answer;
   if (found.scans.length === 0) return { ok: true as const, found: false, next: "No finished scan: find_scan lists the scans a place has." };
-  const byVersion = new Map<string, typeof found.scans>();
+  // One series per scanner line (1.2.0 and 1.2.1 are one line, "1.2.x"); a scan with no recorded version is its own series, never dropped.
+  const byLine = new Map<string, typeof found.scans>();
   for (const scan of found.scans) {
-    const key = scanVersion(scan) ?? "none";
-    (byVersion.get(key) ?? byVersion.set(key, []).get(key)!).push(scan);
+    const key = scannerLine(scanVersion(scan)) ?? "unknown";
+    (byLine.get(key) ?? byLine.set(key, []).get(key)!).push(scan);
   }
-  const series = [...byVersion.entries()].map(([version, scans]) => ({
-    scannerVersion: version === "none" ? null : version,
-    points: scans
-      .sort((x, y) => Date.parse(x.startedAt) - Date.parse(y.startedAt))
-      .map((scan) => ({
+  const series = [...byLine.entries()].map(([line, scans]) => {
+    const ordered = [...scans].sort((x, y) => Date.parse(x.startedAt) - Date.parse(y.startedAt));
+    return {
+      scannerLine: line === "unknown" ? null : `${line}.x`,
+      scannerVersions: [...new Set(ordered.map((scan) => scanVersion(scan)))],
+      points: ordered.map((scan) => ({
         period: scan.period,
         scanId: scan.scanId,
+        scannerVersion: scanVersion(scan),
         value: metricOf(scan.stats, metric),
         workingSites: scan.stats.sites.working,
       })),
-  }));
+    };
+  });
   const trend = series.find((entry) => entry.points.length > 1);
   const { urls } = await siteInfo();
   const meth = await content.get("methodology");
@@ -1514,11 +1653,11 @@ export async function getTrend({
     note:
       locale === "en"
         ? trend
-          ? "Compare points only within one series: a change of scanner version changes the instrument, not the place."
-          : "Each scanner version has a single scan, so there is no trend to read yet: scans of different versions do not compare."
+          ? "Series are scanner lines (1.2.x groups 1.2.0 and 1.2.1, as patches compare with their minor). Compare points only within one series: a new minor version changes the instrument, not the place. A series with no scannerLine holds scans with no recorded version."
+          : "Each scanner line has a single scan, so there is no trend to read yet: scans of different minor versions do not compare."
         : trend
-          ? "Confronta i punti solo dentro una serie: un cambio di versione dello scanner cambia lo strumento, non il luogo."
-          : "Ogni versione dello scanner ha una sola analisi, quindi non c'è ancora un andamento da leggere: analisi di versioni diverse non si confrontano.",
+          ? "Le serie sono linee dello scanner (1.2.x raggruppa 1.2.0 e 1.2.1, perché le patch si confrontano con la loro minor). Confronta i punti solo dentro una serie: una nuova versione minor cambia lo strumento, non il luogo. Una serie senza scannerLine contiene analisi senza versione registrata."
+          : "Ogni linea dello scanner ha una sola analisi, quindi non c'è ancora un andamento da leggere: analisi di versioni minor diverse non si confrontano.",
     citation: methodologyCitation(meth, locale),
     methodUrl: urls.page("/state-of-the-web/method", locale),
   };
@@ -1572,22 +1711,27 @@ export async function getMethodology({
   };
   if (!place?.trim() && !divisionId) return { ...base, citation: methodologyCitation(meth, locale) };
 
+  // The methodology is answered whatever happens to the scan: a scan that cannot be read is said in `scan`
+  // (with its status and wait), whether the list or the scan itself failed, as a place that cannot be found is.
+  const withoutScan = (answer: Record<string, unknown>) => ({ ...base, citation: methodologyCitation(meth, locale), scan: answer });
   const resolved = await resolveScanId({ place, divisionId });
-  if ("answer" in resolved) return { ...base, citation: methodologyCitation(meth, locale), scan: resolved.answer };
+  if ("answer" in resolved) return withoutScan(resolved.answer);
   let response: Response;
   try {
     response = await dashboardFetch(`${DASHBOARD_API_URL}/scans/${encodeURIComponent(resolved.scanId)}`, {
       ttl: SCAN_REVALIDATE_SECONDS,
     });
   } catch {
-    return UNREACHABLE;
+    return withoutScan(UNREACHABLE);
   }
-  if (!response.ok) return refusal(response);
-  const scan = (await response.json()) as ScanStateResponse;
-  const siblings = scan.status === "finished" ? await listScans(scan.division.id) : [];
-  const finished = Array.isArray(siblings) ? siblings.filter((s) => s.status === "finished") : [];
+  if (!response.ok) return withoutScan(await refusal(response));
+  const scan = await jsonBody<ScanState>(response);
+  if (!isScanState(scan) || !scan.stats?.sites) return withoutScan(UNREACHABLE);
+  const finished = await finishedSiblings(scan);
   const { urls } = await siteInfo();
-  const reportUrl = scan.status === "finished" ? urls.scanReport(reportPath(scan, finished), locale) : null;
+  const reportAt = scan.status === "finished" ? scanReportPath(scan, finished) : null;
+  const ownAt = scan.status === "finished" ? ownScanPath(scan) : null;
+  const reportUrl = reportAt ? urls.scanReport(reportAt, locale) : null;
   const { stats } = scan;
   const ai = stats.aiScore;
   const audited = stats.sites.audited;
@@ -1595,12 +1739,12 @@ export async function getMethodology({
   return {
     ...base,
     citation: methodologyCitation(meth, locale, {
-      place: scan.division.name,
+      place: placeOf(scan, locale),
       period: scan.period,
       scannerVersion: scanVersion(scan),
       datasetDate: scan.fileCreatedAt ?? null,
-      reportUrl: scan.status === "finished" ? urls.scanReport(scanPath(scan), locale) : null,
-      doi: scanArchive(scan)?.doi ?? null,
+      reportUrl: ownAt ? urls.scanReport(ownAt, locale) : null,
+      doi: archiveOf(scan)?.doi ?? null,
     }),
     scan: {
       scanId: scan.scanId,
@@ -1790,7 +1934,9 @@ async function accountCall<T>(
     return { ok: false, answer: UNREACHABLE };
   }
   if (!response.ok) return { ok: false, answer: await accountRefusal(response, refusalFor) };
-  return { ok: true, status: response.status, data: (await response.json()) as T };
+  const data = await jsonBody<T>(response);
+  if (!data) return { ok: false, answer: UNREACHABLE };
+  return { ok: true, status: response.status, data };
 }
 
 /** A domain's name as the backend stores it: a host in lower case, from a host or an address. */
@@ -1805,15 +1951,45 @@ function domainName(input: string): string {
 
 /** What to do next with a domain, by its status. */
 function domainNext(domain: Domain): string {
+  // A pending or lost domain without its record (an unexpected body): the generic next step.
+  if (domain.status !== "verified" && !domain.record) return "Call list_domains for the TXT record to publish, then check_domain.";
   if (domain.status === "verified") return "The domain is verified: it, and its subdomains when it is a root domain, can be read with get_vulnerabilities.";
   const record = `TXT record at ${domain.record.name} with the value ${domain.record.value}`;
   if (domain.status === "lost") return `The record is missing now (a verified domain still counts as owned for 7 days). Publish the ${record} again, then call check_domain.`;
   return `Publish this ${record} at the domain's DNS host, then call check_domain with this domain (DNS changes can take minutes to hours to show).`;
 }
 
+/** A verified domain of the account that already covers `name`: a root domain covers what is below it. */
+function coveringDomain(domains: Domain[], name: string): Domain | undefined {
+  return domains.find((entry) => entry.status === "verified" && entry.domain !== name && name.endsWith(`.${entry.domain}`));
+}
+
+function coveredAnswer(name: string, covering: Domain | { domain: string }) {
+  return {
+    ok: true as const,
+    covered: true as const,
+    requested: name,
+    coveredBy: { domain: covering.domain, ...("id" in covering ? { id: covering.id, status: covering.status } : {}) },
+    message: `"${name}" is already covered by the verified domain "${covering.domain}": a verified root domain covers its subdomains, so nothing was added and nothing needs verifying.`,
+    next: "Call get_vulnerabilities or get_security_report for audits of this site: they already work for this account.",
+  };
+}
+
 export async function verifyDomain({ domain }: { domain: string }, context: ToolContext) {
+  const name = domainName(domain);
+  // One cheap read first, so a subdomain of a verified domain never becomes a pending entry. A refusal here is left to the POST below.
+  const listed = await accountCall<DomainsResponse>("GET", "/domains", context);
+  if (listed.ok) {
+    const covering = coveringDomain(listed.data.domains ?? [], name);
+    if (covering) return coveredAnswer(name, covering);
+  }
   const answer = await accountCall<DomainsResponse>("POST", "/domains", context, { domain });
   if (!answer.ok) return answer.answer;
+  // The backend may itself answer that a verified domain covers this one (200 with `coveredBy`, no new row).
+  if (typeof answer.data.coveredBy === "string" && answer.data.coveredBy) {
+    const known = (listed.ok ? listed.data.domains ?? [] : []).find((entry) => entry.domain === answer.data.coveredBy);
+    return { ...coveredAnswer(name, known ?? { domain: answer.data.coveredBy }), ...(answer.data.message ? { message: answer.data.message } : {}) };
+  }
   const added = answer.data.domain as Domain;
   return {
     ok: true as const,
@@ -1821,14 +1997,15 @@ export async function verifyDomain({ domain }: { domain: string }, context: Tool
     /** `true` when this account had already added the domain: the same row and record. */
     alreadyAdded: answer.status === 200,
     covers: "A verified root domain such as example.com covers its subdomains; a subdomain verified alone covers only itself and what is below it.",
-    next: domainNext(added),
+    // An unexpected body without a record still renders: the next step is then the generic one.
+    next: added?.record ? domainNext(added) : "Call list_domains for the TXT record to publish, then check_domain.",
   };
 }
 
 export async function checkDomain({ domain_id, domain }: { domain_id?: string; domain?: string }, context: ToolContext) {
-  let id = domain_id;
+  let id = domain_id?.trim();
   if (!id) {
-    if (!domain) return { ok: false as const, status: 400, error: "domain_id or domain is required" };
+    if (!domain?.trim()) return { ok: false as const, status: 400, error: "domain_id or domain is required" };
     const listed = await accountCall<DomainsResponse>("GET", "/domains", context);
     if (!listed.ok) return listed.answer;
     const name = domainName(domain);
@@ -1844,7 +2021,8 @@ export async function checkDomain({ domain_id, domain }: { domain_id?: string; d
   }
   const answer = await accountCall<DomainsResponse>("POST", `/domains/${encodeURIComponent(id)}/check`, context);
   if (!answer.ok) return answer.answer;
-  const checked = answer.data.domain as Domain;
+  const checked = answer.data.domain as Domain | undefined;
+  if (!checked || typeof checked !== "object" || typeof checked.status !== "string") return UNREACHABLE;
   return { ok: true as const, domain: checked, next: domainNext(checked) };
 }
 
@@ -1856,7 +2034,12 @@ export async function listDomains(_args: Record<string, never>, context: ToolCon
     ok: true as const,
     domains,
     count: domains.length,
-    next: domains.length === 0 ? "No domains yet: call verify_domain with a domain you own." : "A pending domain needs its TXT record published, then check_domain.",
+    next:
+      domains.length === 0
+        ? "No domains yet: call verify_domain with a domain you own."
+        : domains.some((entry) => entry.status !== "verified")
+          ? "A pending or lost domain needs its TXT record published, then check_domain."
+          : "Every domain is verified: get_vulnerabilities and get_security_report work for their audits.",
   };
 }
 
@@ -2009,6 +2192,8 @@ export async function getSecurityReport(
     SECURITY_REFUSAL,
   );
   if (!answer.ok) return answer.answer;
+  // A report without its score is not one the backend sends: say the service cannot be reached rather than throw.
+  if (!answer.data.securityScore || !Array.isArray(answer.data.securityScore.groups)) return UNREACHABLE;
   return securityReportOf(answer.data);
 }
 
@@ -2137,7 +2322,8 @@ export async function getSecurityScoreRules({ locale = "en" }: { locale?: Locale
     visibility:
       "Public for every site: result.securityScore (score and rulesVersion, in get_audit) and the security figure of a benchmark or ranking. Owner only, with a verified domain: everything behind the score (get_security_report). Report pages and aggregate State of the Web figures never show a single site's certificate, headers or cookies.",
     methodUrl: `${urls.page("/state-of-the-web/method", locale)}${locale === "it" ? "#punteggio-sicurezza" : "#security-score"}`,
-    changelogUrl: urls.page("/state-of-the-web/security-score/changelog", locale),
+    // Optional: the changelog page may not be published yet, and the rules are still the answer without its link.
+    changelogUrl: urls.pageIfListed("/state-of-the-web/security-score/changelog", locale),
     next: "get_audit shows a site's score; get_security_report (verified owner) shows what moved it.",
   };
 }
@@ -2151,9 +2337,9 @@ export async function lookupCve({ id, tech, version, limit }: { id?: string; tec
     const cve = id.trim().toUpperCase();
     if (!CVE_ID.test(cve)) return { ok: false as const, status: 400, error: "id must look like CVE-2024-0001" };
     path = `/cves/${encodeURIComponent(cve)}`;
-  } else if (tech) {
+  } else if (tech?.trim()) {
     const query = new URLSearchParams({ tech: tech.trim() });
-    if (version) query.set("version", version.trim());
+    if (version?.trim()) query.set("version", version.trim());
     if (limit) query.set("limit", String(limit));
     path = `/cves?${query.toString()}`;
   } else {
@@ -2166,7 +2352,8 @@ export async function lookupCve({ id, tech, version, limit }: { id?: string; tec
     return UNREACHABLE;
   }
   if (!response.ok) return accountRefusal(response);
-  const data = (await response.json()) as CveResponse | CveListResponse;
+  const data = await jsonBody<CveResponse | CveListResponse>(response);
+  if (!data) return UNREACHABLE;
   const rest: Record<string, unknown> = { ...data };
   delete rest.ok;
   return {

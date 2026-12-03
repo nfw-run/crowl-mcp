@@ -399,6 +399,6 @@ describe("warm", () => {
       }) as typeof fetch,
     });
     expect(await client.warm()).toEqual(["prices"]);
-    expect((await client.get("contact")).limits.email).toBe(160);
+    expect((await client.get("contact")).limits.email).toBe(254);
   });
 });

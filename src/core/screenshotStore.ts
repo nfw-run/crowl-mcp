@@ -22,7 +22,8 @@ export function screenshotConfig() {
 export function screenshotSource(signal?: AbortSignal) {
   const config = screenshotConfig();
   if (!config) return null;
-  const client = new AwsClient({ accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey, service: "s3", region: "auto" });
+  // One retry, soon: aws4fetch's default (10, backing off) would hold a refused read until the tool's deadline.
+  const client = new AwsClient({ accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey, service: "s3", region: "auto", retries: 1, initRetryMs: 200 });
   return async (shot: PublicScanScreenshot): Promise<{ ok: true; bytes: Buffer } | { ok: false; error: string; status?: number }> => {
     const key = screenshotKey(shot);
     if (!key) return { ok: false, status: 404, error: "This image is not available." };

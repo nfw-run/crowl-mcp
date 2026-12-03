@@ -58,5 +58,16 @@ export function auditSiteKey(website: string): string | null {
   return host ? host.replace(/^www\./, "") : null;
 }
 
+/**
+ * The site an opt out covers: the host name in lower case, without a leading
+ * "www." and without the port. An owner opts a site out, not one of its ports,
+ * so "https://example.com:8443/" is "example.com" here (unlike `auditSiteKey`,
+ * which keeps the port as the dashboard's history does).
+ */
+export function optOutKey(website: string): string | null {
+  const hostname = parseWebsite(website)?.hostname.toLowerCase();
+  return hostname ? hostname.replace(/^www\./, "") : null;
+}
+
 /** The internal path of an audit's page ("/audits/www.example.com-27-09-2026-14-05-32"). */
 export const auditPath = (slug: string): `/audits/${string}` => `${AUDITS_PATH}/${slug}`;

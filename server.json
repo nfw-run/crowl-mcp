@@ -3,7 +3,7 @@
   "name": "ai.crowl/mcp",
   "title": "Crowl by NFW Web Studio",
   "description": "Free website audit (Lighthouse, AI Crawlability Score, SEO checks) and State of the Web data.",
-  "version": "1.16.0",
+  "version": "1.17.0",
   "websiteUrl": "https://www.nfw.run/crowl-ai",
   "repository": {
     "url": "https://github.com/nfw-run/crowl-mcp",

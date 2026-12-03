@@ -1,6 +1,6 @@
 {
   "name": "crowl-mcp",
-  "version": "1.16.0",
+  "version": "1.17.0",
   "description": "The MCP server of Crowl, by NFW Web Studio: its free website audit and the State of the Web data, as tools for AI assistants.",
   "private": true,
   "license": "MIT",
@@ -39,7 +39,8 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.build.json",
     "test": "vitest run",
     "test:watch": "vitest",
-    "fixtures:content": "node scripts/fetch-content-fixtures.mjs"
+    "fixtures:content": "node scripts/fetch-content-fixtures.mjs",
+    "prepare": "lefthook install"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
@@ -51,6 +52,7 @@
   },
   "devDependencies": {
     "@types/node": "^22",
+    "lefthook": "^2.2.4",
     "tsx": "^4",
     "typescript": "^5",
     "vitest": "^4.1.9"

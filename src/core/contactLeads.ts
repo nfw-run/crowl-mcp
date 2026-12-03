@@ -9,7 +9,7 @@ import { warn } from "./diagnostics.js";
  * `consentSentence` are left out: the sentence is the `contact` content document's.
  */
 
-export const LEAD_MAX = { name: 120, email: 160, service: 120, priority: 40, message: 4000 };
+export const LEAD_MAX = { name: 120, email: 254, service: 120, priority: 40, message: 4000 };
 
 /** Where a lead came in: the site's form, or an AI assistant through the MCP endpoint. */
 export type LeadSource = "form" | "mcp";
@@ -51,6 +51,8 @@ export function cleanLead(
     message: clamp(fields.message, limits.message),
   };
   if (!lead.name || !lead.email || !lead.message) return { ok: false, error: "missing_fields" };
+  // An address cut to the limit is another address, and the reply would go nowhere: refused, never clamped.
+  if (typeof fields.email === "string" && fields.email.trim().length > limits.email) return { ok: false, error: "invalid_email" };
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lead.email)) return { ok: false, error: "invalid_email" };
   return { ok: true, lead };
 }

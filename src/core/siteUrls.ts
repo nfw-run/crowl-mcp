@@ -14,6 +14,8 @@ const fill = (template: string, hole: string, value: string) => template.replace
 export type SiteUrls = {
   /** The public address of a page by its internal path ("/audits", "/contact-us", "/state-of-the-web/method"). Throws on a path the document does not list. */
   page(path: string, locale: Locale): string;
+  /** Like `page`, for a link that is optional: `null` when the document does not list the path (a page the website has not published yet), never a throw. */
+  pageIfListed(path: string, locale: Locale): string | null;
   /** One audit's report, from the audit's slug. */
   auditReport(slug: string, locale: Locale): string;
   /** One State of the Web report, from its internal path ("/state-of-the-web/verona-city-september-2026-v1-0-0", or a city's permanent "/state-of-the-web/verona-city"). */
@@ -30,6 +32,9 @@ export function siteUrls(site: SiteDocument): SiteUrls {
       const page = site.pages[path];
       if (!page) throw new Error(`site content has no address for the page "${path}"`);
       return page[locale];
+    },
+    pageIfListed(path, locale) {
+      return site.pages[path]?.[locale] ?? null;
     },
     auditReport(slug, locale) {
       return fill(site.templates.auditReport[locale], "{slug}", slug);

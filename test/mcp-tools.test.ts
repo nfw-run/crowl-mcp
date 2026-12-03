@@ -114,13 +114,13 @@ const AUTHORIZED = { Authorization: "Bearer nfw_mcp_test" };
 type Call = { url: string; init?: RequestInit };
 
 /** Stubs `fetch` with one answer, recording every call. */
-function dashboard(answer: () => Response): Call[] {
+function dashboard(answer: (url: string, init?: RequestInit) => Response): Call[] {
   const calls: Call[] = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
       calls.push({ url: String(url), init });
-      return answer();
+      return answer(String(url), init);
     }),
   );
   return calls;
@@ -753,6 +753,45 @@ describe("get_audit", () => {
     expect(answer.contacts.contactPage).toEqual({ state: "linked", url: "https://example.com/contatti", audited: false });
     expect(answer.contacts.emailMx).toEqual({ domainsChecked: 2, withoutMx: 1 });
     expect(answer.contacts.note).toContain("never submitted");
+  });
+
+  it("get_audit in Italian leaves no English sentence in its notes, next steps or contact block", async () => {
+    dashboard(() => Response.json(scan({ status: "succeeded", result: result({ securityScore: { score: 70, rulesVersion: "1.0.0" } }), toolReports: { source: "rebuilt", checks: { ssl: { status: "ready", report: {} as never } } } })));
+    const it = (await getAudit({ requestId: "req-1", locale: "it" })) as Loose;
+    const en = (await getAudit({ requestId: "req-1", locale: "en" })) as Loose;
+    expect(it.contact.prices).toBe("Usa get_prices per i prezzi di partenza.");
+    expect(it.site.technologiesNote).toMatch(/priorità 4/);
+    expect(it.site.securityScoreNote).toMatch(/punteggio di sicurezza/);
+    expect(it.checkDetails.note).toMatch(/Questo audit è precedente/);
+    expect(it.checkDetails.checks.ssl.report.detail).toMatch(/riservati al proprietario/);
+    expect(it.contacts.note).toMatch(/Letto dalla sola pagina/);
+    // Nothing the Italian answer says is a sentence the English one also says.
+    for (const key of ["prices"]) expect(it.contact[key]).not.toBe(en.contact[key]);
+    expect(it.site.technologiesNote).not.toBe(en.site.technologiesNote);
+    expect(JSON.stringify(it)).not.toMatch(/Call get_prices|owner only|Only the score is public/);
+  });
+
+  it("returns social links and handles of channels but never a phone number or an email address", async () => {
+    const base = result();
+    const withContacts = result({
+      pages: [
+        {
+          ...base.pages[0],
+          contacts: [
+            // A stale answer could carry a raw value: it must not reach the assistant, whatever the field is called.
+            { kind: "phone", group: "contact", category: "mobile", sources: ["tel_link"], desktopVisible: true, mobileVisible: true, mobileAboveFold: true, url: "tel:+390451234567", handle: "+390451234567", ...({ value: "+39 045 1234567" } as object) },
+            { kind: "email", group: "contact", category: "own_domain", sources: ["mailto"], desktopVisible: true, mobileVisible: true, mobileAboveFold: null, url: "mailto:info@example.com", ...({ value: "info@example.com" } as object) },
+            { kind: "instagram", group: "social", category: null, sources: ["link"], desktopVisible: true, mobileVisible: true, mobileAboveFold: null, url: "https://www.instagram.com/examplestudio", handle: "examplestudio" },
+          ],
+        },
+      ],
+    });
+    dashboard(() => Response.json(scan({ status: "succeeded", result: withContacts })));
+    const answer = (await getAudit({ requestId: "req-1" })) as { contacts: Loose };
+    expect(answer.contacts.contacts.channelLinks).toEqual([{ group: "social", kind: "instagram", url: "https://www.instagram.com/examplestudio", handle: "examplestudio" }]);
+    const text = JSON.stringify(answer.contacts);
+    for (const secret of ["+39 045 1234567", "390451234567", "info@example.com", "tel:", "mailto:"]) expect(text).not.toContain(secret);
+    expect(answer.contacts.contacts).toMatchObject({ phones: ["mobile"], emails: ["own_domain"] });
   });
 
   it("says contacts and forms were not measured on an older audit, and finds nothing on a measured empty page", async () => {
@@ -1650,7 +1689,7 @@ describe("scan breakdowns, rankings, comparisons and trends", () => {
   it("compares two places on one scanner version and says who is ahead", async () => {
     routedAll([verona, padovaScan, verona11]);
     const answer = (await comparePlaces({ placeA: "Verona", placeB: "Padova" })) as Loose;
-    expect(answer).toMatchObject({ ok: true, comparable: true, scannerVersion: "1.2.0" });
+    expect(answer).toMatchObject({ ok: true, comparable: true, scannerLine: "1.2.x", scannerVersion: "1.2.0" });
     const row = (metric: string) => answer.rows.find((r: { metric: string }) => r.metric === metric);
     expect(row("aiScore")).toMatchObject({ a: 41, b: 60, better: "b" });
     expect(row("accessibility")).toMatchObject({ better: "inLine" });
@@ -1670,9 +1709,76 @@ describe("scan breakdowns, rankings, comparisons and trends", () => {
   it("follows a figure over time in one series per scanner version", async () => {
     routedAll([verona, verona11]);
     const answer = (await getTrend({ place: "Verona", metric: "aiScore" })) as Loose;
-    expect(answer.series.map((s: { scannerVersion: string }) => s.scannerVersion).sort()).toEqual(["1.1.0", "1.2.0"]);
+    expect(answer.series.map((s: { scannerLine: string }) => s.scannerLine).sort()).toEqual(["1.1.x", "1.2.x"]);
     expect(answer.series.every((s: { points: unknown[] }) => s.points.length === 1)).toBe(true);
     expect(answer.note).toContain("no trend to read yet");
+  });
+
+  const verona121 = () =>
+    scanOf({
+      scanId: "scan-v121",
+      slug: "verona-city-november-2026-v1-2-1",
+      period: "2026-11",
+      startedAt: "2026-11-01T08:00:00.000Z",
+      scannerVersion: "1.2.1",
+      stats: stats({}, 45),
+    });
+  const veronaOld = () =>
+    scanOf({ scanId: "scan-v10", slug: "verona-city-september-2026-v1-0-0", period: "2026-09", startedAt: "2026-09-01T08:00:00.000Z", scannerVersion: "1.0.0", stats: stats({}, 30) });
+  const veronaNone = () =>
+    scanOf({ scanId: "scan-vnone", slug: "verona-city-august-2026", period: "2026-08", startedAt: "2026-08-01T08:00:00.000Z", scannerVersion: null, stats: stats({}, 20) });
+
+  it("groups a trend by scanner line: 1.2.0 and 1.2.1 are one series, 1.0.0 and an unversioned scan stay their own", async () => {
+    routedAll([verona, verona121(), veronaOld(), veronaNone()]);
+    const answer = (await getTrend({ place: "Verona", metric: "aiScore" })) as Loose;
+    const byLine = Object.fromEntries(answer.series.map((s: Loose) => [String(s.scannerLine), s]));
+    expect(Object.keys(byLine).sort()).toEqual(["1.0.x", "1.2.x", "null"]);
+    expect(byLine["1.2.x"].scannerVersions).toEqual(["1.2.0", "1.2.1"]);
+    expect(byLine["1.2.x"].points.map((p: Loose) => [p.period, p.scannerVersion, p.value])).toEqual([
+      ["2026-10", "1.2.0", 41],
+      ["2026-11", "1.2.1", 45],
+    ]);
+    expect(byLine["null"].points).toHaveLength(1);
+    expect(answer.note).toContain("1.2.x groups 1.2.0 and 1.2.1");
+  });
+
+  it("reads a place's own scans, not the newest scans of every place", async () => {
+    const urls: string[] = [];
+    const others = Array.from({ length: 3 }, (_, i) => scanOf({ scanId: `o-${i}`, division: { ...division, id: `other-${i}`, name: `Other ${i}` } }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        urls.push(String(url));
+        if (String(url).includes("/scans?")) {
+          // Unscoped, the list is cut to the newest scans of every place: Verona's older ones are not in it.
+          const scoped = String(url).includes(`divisionId=${division.id}`);
+          const list = scoped ? [verona, verona121(), veronaOld()] : [...others, verona];
+          return Response.json({ ok: true, count: list.length, scans: list });
+        }
+        return Response.json({ ok: false }, { status: 404 });
+      }),
+    );
+    const answer = (await getTrend({ place: "Verona" })) as Loose;
+    expect(urls.some((u) => u.includes(`divisionId=${division.id}`))).toBe(true);
+    expect(answer.series.map((s: Loose) => s.scannerLine).sort()).toEqual(["1.0.x", "1.2.x"]);
+  });
+
+  it("compares a patch with its minor and says which versions were grouped", async () => {
+    routedAll([verona121(), scanOf({ ...padovaScan, scannerVersion: "1.2.0" })]);
+    const answer = (await comparePlaces({ placeA: "Verona", placeB: "Padova" })) as Loose;
+    expect(answer).toMatchObject({ comparable: true, scannerLine: "1.2.x", scannerVersion: null });
+    expect(answer.placeA.scannerVersion).toBe("1.2.1");
+    expect(answer.placeB.scannerVersion).toBe("1.2.0");
+    expect(answer.groupingNote).toContain("1.2.x patches compare");
+    const asked = (await comparePlaces({ placeA: "Verona", placeB: "Padova", scannerVersion: "1.2.1" })) as Loose;
+    expect(asked.comparable).toBe(true);
+  });
+
+  it("says rank_places pools patches of a minor and names the line", async () => {
+    routedAll([], () => Response.json({ ok: true, metric: "aiScore", scannerVersion: "1.2.1", ranked: 0, ranking: [] }));
+    const answer = (await rankPlaces({ scannerVersion: "1.2.0" })) as Loose;
+    expect(answer.scannerLine).toBe("1.2.x");
+    expect(answer.note).toContain("1.2.0 and 1.2.1");
   });
 });
 
@@ -2607,12 +2713,13 @@ describe("domains and known vulnerabilities (verify_domain, check_domain, list_d
     const { verifyDomain } = await tools();
     const calls = dashboard(() => Response.json({ ok: true, domain: domain() }, { status: 201 }));
     const answer = await verifyDomain({ domain: "example.com" }, USER);
-    expect(calls).toHaveLength(1);
-    expect(calls[0].url).toBe(`${DASHBOARD_API_URL}/domains`);
-    expect(calls[0].init?.method).toBe("POST");
-    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ domain: "example.com" });
-    expect(headerOf(calls[0], "Authorization")).toBe("Bearer backend-token");
-    expect(headerOf(calls[0], "X-NFW-Client-IP")).toBe(USER.relayAs);
+    // One read of the account's domains, then the post.
+    expect(calls.map((c) => c.init?.method)).toEqual(["GET", "POST"]);
+    const post = calls[1];
+    expect(post.url).toBe(`${DASHBOARD_API_URL}/domains`);
+    expect(JSON.parse(String(post.init?.body))).toEqual({ domain: "example.com" });
+    expect(headerOf(post, "Authorization")).toBe("Bearer backend-token");
+    expect(headerOf(post, "X-NFW-Client-IP")).toBe(USER.relayAs);
     expect(answer).toMatchObject({
       ok: true,
       alreadyAdded: false,
@@ -2626,6 +2733,39 @@ describe("domains and known vulnerabilities (verify_domain, check_domain, list_d
     const { verifyDomain } = await tools();
     dashboard(() => Response.json({ ok: true, domain: domain({ status: "verified" }) }, { status: 200 }));
     expect(await verifyDomain({ domain: "example.com" }, USER)).toMatchObject({ ok: true, alreadyAdded: true, next: expect.stringContaining("verified") });
+  });
+
+  it("verify_domain answers that a verified root domain already covers a subdomain, and adds nothing", async () => {
+    const { verifyDomain } = await tools();
+    const calls = dashboard(() => Response.json({ ok: true, domains: [domain({ status: "verified" })] }));
+    const answer = await verifyDomain({ domain: "www.example.com" }, USER);
+    expect(answer).toMatchObject({ ok: true, covered: true, requested: "www.example.com", coveredBy: { domain: "example.com", id: DOMAIN_ID, status: "verified" } });
+    expect(calls.every((c) => c.init?.method === "GET")).toBe(true);
+    // A pending root does not cover anything yet, and an unrelated suffix is not a subdomain.
+    for (const [entry, asked] of [[domain(), "www.example.com"], [domain({ status: "verified" }), "notexample.com"]] as const) {
+      const posts = dashboard((url, init) =>
+        init?.method === "POST" ? Response.json({ ok: true, domain: domain({ domain: asked }) }, { status: 201 }) : Response.json({ ok: true, domains: [entry] }),
+      );
+      expect(await verifyDomain({ domain: asked }, USER)).toMatchObject({ ok: true, alreadyAdded: false });
+      expect(posts.some((c) => c.init?.method === "POST")).toBe(true);
+    }
+  });
+
+  it("verify_domain renders the backend's own covered answer, and an unexpected 200 body", async () => {
+    const { verifyDomain } = await tools();
+    dashboard((url, init) =>
+      init?.method === "POST"
+        ? Response.json({ ok: true, domain: "www.example.com", coveredBy: "example.com", message: "Covered by example.com." })
+        : Response.json({ ok: true, domains: [] }),
+    );
+    expect(await verifyDomain({ domain: "www.example.com" }, USER)).toMatchObject({
+      ok: true,
+      covered: true,
+      coveredBy: { domain: "example.com" },
+      message: "Covered by example.com.",
+    });
+    dashboard((url, init) => (init?.method === "POST" ? Response.json({ ok: true }) : Response.json({ ok: true, domains: [] })));
+    expect(await verifyDomain({ domain: "example.org" }, USER)).toMatchObject({ ok: true, next: expect.stringContaining("list_domains") });
   });
 
   it("answers sign_in_required in words, for the backend's refusal and for a call with nobody to relay for", async () => {
@@ -2974,6 +3114,20 @@ describe("the Security score: public score, owner only detail (get_security_repo
     expect(answer.methodUrl).toMatch(/state-of-the-web\/method#security-score$/);
     expect(((await getSecurityScoreRules({ locale: "it" })) as Loose).methodUrl).toMatch(/#punteggio-sicurezza$/);
     expect(((await getSecurityScoreRules({ locale: "it" })) as Loose).changelogUrl).toMatch(/\/stato-del-web\/punteggio-sicurezza\/changelog$/);
+  });
+
+  it("get_security_score_rules still answers, without a changelog link, while the website has not published that page", async () => {
+    const { useContentFixtures } = await import("./helpers/content.js");
+    useContentFixtures({
+      site: (doc) => {
+        const { "/state-of-the-web/security-score/changelog": _gone, ...pages } = doc.pages;
+        return { ...doc, pages };
+      },
+    });
+    const { getSecurityScoreRules } = await tools();
+    const answer = (await getSecurityScoreRules({})) as Loose;
+    expect(answer).toMatchObject({ ok: true, current: "1.0.0", changelogUrl: null });
+    expect(answer.methodUrl).toMatch(/state-of-the-web\/method/);
   });
 
   it("annotates the two tools as read only and closed world", async () => {

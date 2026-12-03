@@ -3,7 +3,7 @@
 The MCP server of Crowl, by [NFW Web Studio](https://www.nfw.run), a web studio in Verona, Italy. Crowl is the free website audit the studio runs on its own clients' sites, and the monthly State of the Web data (every business website of a city, measured), as tools an AI assistant can call. There is no pro version: everything the scanner measures is in the free answer.
 
 - **Public address:** `https://mcp.crowl.ai` (Streamable HTTP, stateless, JSON answers), served by nginx straight to this server. It also serves the OAuth discovery documents (the protected resource metadata, `/.well-known/oauth-protected-resource`), its server card (`/.well-known/mcp/server-card.json`) and its icons (`/favicon.ico`, `/favicon.svg`, `/apple-touch-icon.png`, `/icon.png`, from `assets/`; `scripts/build-icons.sh` regenerates the rasters from `assets/crowl-icon.svg`).
-- **Version:** 1.16.0 (the `version` of `package.json`, the one place it is written).
+- **Version:** 1.17.0 (the `version` of `package.json`, the one place it is written).
 - **Source of truth:** the website. The tools, their descriptions and their answers are the website's, ported here as they were; its texts, prices and methodology are read from it at runtime (see "Content documents"); which sites opted out is the backend's to say (see "Opt out").
 
 The scanner measures the home page only, and the AI Crawlability Score is NFW Web Studio's own measure, not an industry standard. The server's `get_methodology` tool says what the figures do not measure.
@@ -44,12 +44,12 @@ Help: <https://www.nfw.run/account/support> or support@nfw.run.
 | `get_ai_crawlability_score_rules` | Every ruleset of the AI Crawlability Score with the weight of each point. |
 | `get_scan_breakdown` | A scan cut by sector, technology, consent, content, security, channels, contacts or forms. |
 | `rank_places` | Ranks places on one figure of their report. |
-| `compare_places` | Compares two places on the same scanner version, in words. |
-| `get_trend` | One figure of a place month after month, per scanner version. |
+| `compare_places` | Compares two places on the same scanner line (major and minor, patches included), in words. |
+| `get_trend` | One figure of a place month after month, one series per scanner line (1.2.0 and 1.2.1 are one series). |
 | `get_methodology` | How the State of the Web is measured, with its sources and limits. |
 | `get_prices` | NFW Web Studio's starting prices. |
 | `request_quote` | Passes a person's request to be contacted or quoted, only after their explicit consent. |
-| `verify_domain` | Starts verifying a domain you own (needs an NFW account): returns the DNS TXT record to publish. A verified root domain covers its subdomains. |
+| `verify_domain` | Starts verifying a domain you own (needs an NFW account): returns the DNS TXT record to publish. A verified root domain covers its subdomains: asking for a subdomain of one answers `covered: true` and adds nothing. |
 | `check_domain` | Reads the DNS now and returns the domain's status (pending, verified or lost); takes the domain's id or name. |
 | `list_domains` | Lists the account's domains with their status and TXT record. |
 | `get_vulnerabilities` | For the verified owner of an audited site (needs an NFW account): the detected technologies and versions with their known CVEs (severity, affected or possible, known exploited, fixed versions), led by a `summary` of counts over every match. Input: `audit` (request id, slug or report address), `token?` (hidden audits), `summary_only?` (only the audit and the `summary`, no per-technology lists). |
@@ -135,7 +135,7 @@ npm run build
 node --env-file=.env dist/main.js
 ```
 
-`npm run dev` runs the source with `tsx watch`. The server answers only `/` (the endpoint), `GET /healthz` (`{"ok":true,"version":"1.16.0"}`), the icons (`GET` and `HEAD`, cached a day), the OAuth discovery documents and the server card; the other discovery paths the authorization server owns (`/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration`, `/mcp/.well-known/openid-configuration`, `/register`) and everything else, including the old `/mcp` (a JSON 404 naming the root endpoint, no redirect), are a JSON 404, and a request body over 1 MB is a 413. A call is checked for its credential before its body is read, a call that runs past 120 seconds (`DEADLINE_MS`; nginx waits 135) is stopped and answered as a JSON-RPC error, and every answer carries `Cache-Control: no-store`, except the public discovery documents, which carry their own. A `GET` asking for an event stream is a 405 with `Allow: POST`: no standalone stream is offered. The process prints nothing in normal operation (see "Analytics and warnings").
+`npm run dev` runs the source with `tsx watch`. The server answers only `/` (the endpoint), `GET /healthz` (`{"ok":true,"version":"1.17.0"}`), the icons (`GET` and `HEAD`, cached a day), the OAuth discovery documents and the server card; the other discovery paths the authorization server owns (`/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration`, `/mcp/.well-known/openid-configuration`, `/register`) and everything else, including the old `/mcp` (a JSON 404 naming the root endpoint, no redirect), are a JSON 404, and a request body over 1 MB is a 413. A call is checked for its credential before its body is read, a call that runs past 120 seconds (`DEADLINE_MS`; nginx waits 135) is stopped and answered as a JSON-RPC error, and every answer carries `Cache-Control: no-store`, except the public discovery documents, which carry their own. A `GET` asking for an event stream is a 405 with `Allow: POST`: no standalone stream is offered. The process prints nothing in normal operation (see "Analytics and warnings").
 
 You do not need to run it yourself to use it: connect to `https://mcp.crowl.ai` (see "Connect"). The server needs NFW's backend to answer, so a copy of your own is mostly useful for reading or testing the code.
 

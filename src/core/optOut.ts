@@ -1,5 +1,5 @@
 import { backend } from "./backend.js";
-import { auditSiteKey } from "./auditSlug.js";
+import { optOutKey } from "./auditSlug.js";
 import { warn } from "./diagnostics.js";
 import { boundedSignal, currentContext, type ToolContext } from "./requestContext.js";
 
@@ -7,7 +7,7 @@ import { boundedSignal, currentContext, type ToolContext } from "./requestContex
  * Whether the owner of a site asked to stay out of the public audit. The list is
  * the backend's, not ours: `POST /website/v1/opt-outs/check` takes up to 100
  * sites and answers each in input order (`{ ok: true, results: [{ site, optedOut,
- * invalid? }] }`). The site sent is the site key (`auditSiteKey`: the host in
+ * invalid? }] }`). The site sent is the site key (`optOutKey`: the host name in
  * lower case, without `www.`); an `invalid` one is never opted out.
  *
  * Each site's answer is remembered for a minute (bounded). When the backend
@@ -76,7 +76,7 @@ async function ask(sites: string[], context: ToolContext | undefined): Promise<b
  * parallel. A site the backend could not be asked about is `false`.
  */
 export async function optedOutSites(websites: readonly string[], context: ToolContext | undefined = currentContext()): Promise<Map<string, boolean>> {
-  const keys = [...new Set(websites.map((website) => auditSiteKey(website)).filter((key): key is string => key !== null))];
+  const keys = [...new Set(websites.map((website) => optOutKey(website)).filter((key): key is string => key !== null))];
   const now = Date.now();
   const missing = keys.filter((key) => {
     const hit = known.get(key);
@@ -97,7 +97,7 @@ export async function optedOutSites(websites: readonly string[], context: ToolCo
 
 /** Whether the owner of the site behind `website` asked to stay out of the public audit. A string that is not a site is never opted out. */
 export async function isOptedOut(website: string, context: ToolContext | undefined = currentContext()): Promise<boolean> {
-  const key = auditSiteKey(website);
+  const key = optOutKey(website);
   if (key === null) return false;
   return (await optedOutSites([website], context)).get(key) === true;
 }

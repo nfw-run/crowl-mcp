@@ -1509,7 +1509,14 @@ export type CveDetail = {
 };
 
 /** `GET /domains`, `POST /domains`, `POST /domains/{id}/check`: `domains` or `domain`. */
-export type DomainsResponse = { ok: true; domains?: Domain[]; domain?: Domain };
+export type DomainsResponse = {
+  ok: true;
+  domains?: Domain[];
+  domain?: Domain;
+  /** `POST /domains` when a verified domain of the account already covers the requested one: that domain's name, with no new row. */
+  coveredBy?: string;
+  message?: string;
+};
 
 /** `GET /public-scans/{requestId}/vulnerabilities`. */
 export type VulnerabilitiesResponse = {

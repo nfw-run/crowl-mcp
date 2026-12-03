@@ -3,7 +3,7 @@ import {
   type PublicScanListItem,
   type PublicScanListResponse,
 } from "./dashboardApi.js";
-import { auditHost, auditSiteKey } from "./auditSlug.js";
+import { auditHost, auditSiteKey, optOutKey } from "./auditSlug.js";
 import { cachedFetch } from "./cache.js";
 import { warn } from "./diagnostics.js";
 import { optedOutSites } from "./optOut.js";
@@ -36,32 +36,44 @@ let warned = false;
  * a failure is kept).
  */
 export async function fetchPublicScanList(revalidateSeconds?: number): Promise<PublicScanListItem[]> {
+  return (await readPublicScanList(revalidateSeconds)).scans;
+}
+
+/**
+ * The list as `fetchPublicScanList` reads it, and whether it was read to its
+ * end: `complete` is `false` when the token is missing, the dashboard refused
+ * or could not be reached, or the deadline came first (the list then holds what
+ * was read before). The `MAX_PAGES` ceiling counts as complete.
+ */
+export async function readPublicScanList(revalidateSeconds?: number): Promise<{ scans: PublicScanListItem[]; complete: boolean }> {
   const token = process.env.MCP_SERVER_API_TOKEN;
   if (!token) {
     if (!warned) {
       warn("backend_token_missing");
       warned = true;
     }
-    return [];
+    return { scans: [], complete: false };
   }
   const scans: PublicScanListItem[] = [];
   try {
     for (let page = 0; page < MAX_PAGES; page++) {
-      if (timeLeft() < MIN_TIME_FOR_PAGE_MS) break;
+      if (timeLeft() < MIN_TIME_FOR_PAGE_MS) return { scans, complete: false };
       const response = await cachedFetch(
         `${DASHBOARD_API_URL}/public-scans?limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}`,
         { headers: { Authorization: `Bearer ${token}` }, signal: boundedSignal(PAGE_TIMEOUT_MS) },
         revalidateSeconds,
       );
-      if (!response.ok) break;
+      if (!response.ok) return { scans, complete: false };
       const data = (await response.json()) as PublicScanListResponse;
-      scans.push(...(data.scans ?? []));
+      if (data === null || typeof data !== "object") return { scans, complete: false };
+      scans.push(...(Array.isArray(data.scans) ? data.scans : []));
       if (!data.scans?.length || scans.length >= data.total) break;
     }
   } catch {
     // What was read before the failure still makes pages.
+    return { scans, complete: false };
   }
-  return scans;
+  return { scans, complete: true };
 }
 
 /**
@@ -89,8 +101,17 @@ export type AuditPageRef = {
  * narrowed to that site before the opt out is asked, so a lookup of one site
  * asks about one site.
  */
-export async function auditPages(revalidateSeconds?: number, { only }: { only?: string } = {}): Promise<AuditPageRef[]> {
-  const candidates = (await fetchPublicScanList(revalidateSeconds)).filter(
+export async function auditPages(revalidateSeconds?: number, options: { only?: string } = {}): Promise<AuditPageRef[]> {
+  return (await readAuditPages(revalidateSeconds, options)).pages;
+}
+
+/** `auditPages`, and whether the list behind them was read to its end (see `readPublicScanList`). */
+export async function readAuditPages(
+  revalidateSeconds?: number,
+  { only }: { only?: string } = {},
+): Promise<{ pages: AuditPageRef[]; complete: boolean }> {
+  const list = await readPublicScanList(revalidateSeconds);
+  const candidates = list.scans.filter(
     // Refused by the content policy: not listed, not in the sitemap, no static page.
     (scan) => (scan.status === "succeeded" || scan.status === "failed") && !scan.hidden && (only === undefined || auditSiteKey(scan.website) === only),
   );
@@ -103,7 +124,7 @@ export async function auditPages(revalidateSeconds?: number, { only }: { only?: 
     const slug = scan.slug;
     const site = auditSiteKey(scan.website);
     const host = auditHost(scan.website);
-    if (!slug || !site || !host || optedOut.get(site) === true || seen.has(slug)) continue;
+    if (!slug || !site || !host || optedOut.get(optOutKey(scan.website) ?? site) === true || seen.has(slug)) continue;
     seen.add(slug);
     // The list is newest first, so the first success of a site is its latest.
     const indexable = scan.status === "succeeded" && !indexedSites.has(site);
@@ -117,5 +138,5 @@ export async function auditPages(revalidateSeconds?: number, { only }: { only?: 
       indexable,
     });
   }
-  return pages;
+  return { pages, complete: list.complete };
 }
