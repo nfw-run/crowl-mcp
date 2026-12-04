@@ -32,7 +32,11 @@ import {
   type CveResponse,
   type Domain,
   type DomainsResponse,
+  type NotificationSchedule,
+  type NotificationsResponse,
+  type NotificationsView,
   type SecurityReportResponse,
+  type PqHostReading,
   type VulnerabilitiesResponse,
   type AuditToolCheckResponse,
   type AuditToolCreateResponse,
@@ -1870,7 +1874,7 @@ const SIGN_IN_REQUIRED: AccountRefusal = {
 };
 
 /** Which owner only tool a refusal is for: the tool to call again once the domain is verified, and what only the owner can see. */
-type RefusalFor = { again: string; hint: string };
+type RefusalFor = { again: string; hint: string; rateHint?: string; codeHints?: Record<string, string> };
 const VULNERABILITIES_REFUSAL: RefusalFor = { again: "get_vulnerabilities", hint: "Only the verified owner of a site can see its known vulnerabilities." };
 const SECURITY_REFUSAL: RefusalFor = {
   again: "get_security_report",
@@ -1897,19 +1901,24 @@ async function accountRefusal(response: Response, refusalFor: RefusalFor = VULNE
     };
   }
   const hint =
-    response.status === 429
-      ? "A limit was reached (a domain can be checked once a minute, an account 30 times an hour). Wait for retryAfterSeconds, then try again."
-      : response.status === 409 && code === "not_ready"
-        ? "The audit has not finished. Call get_audit with its requestId until it has succeeded, then ask again."
-        : response.status === 409 && code === "too_many_domains"
-          ? "An account holds at most 20 domains. Remove one in your account first."
-          : refusalHint(response.status);
+    refusalFor.codeHints && code && refusalFor.codeHints[code]
+      ? refusalFor.codeHints[code]
+      : response.status === 429 && refusalFor.rateHint
+        ? refusalFor.rateHint
+        : response.status === 429
+          ? "A limit was reached (a domain can be checked once a minute, an account 30 times an hour). Wait for retryAfterSeconds, then try again."
+          : response.status === 409 && code === "not_ready"
+            ? "The audit has not finished. Call get_audit with its requestId until it has succeeded, then ask again."
+            : response.status === 409 && code === "too_many_domains"
+              ? "An account holds at most 20 domains. Remove one in your account first."
+              : refusalHint(response.status);
   return {
     ok: false,
     status: response.status,
     error: body?.error ?? `The service answered ${response.status}.`,
     ...(code ? { code } : {}),
     ...(hint ? { hint } : {}),
+    ...(typeof body?.limit === "number" ? { limit: body.limit } : {}),
     ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
   };
 }
@@ -2043,6 +2052,450 @@ export async function listDomains(_args: Record<string, never>, context: ToolCon
   };
 }
 
+/* ---------- infrastructure scan (the owner's explicit confirmation only) ---------- */
+
+const INFRA_REFUSAL: RefusalFor = {
+  again: "plan_infrastructure_scan",
+  hint: "Only the verified owner of a domain can plan or run an infrastructure scan of it.",
+  rateHint: "A limit was reached (10 plans an hour, one scan per domain per 24 hours, three per account a day). Wait for retryAfterSeconds, then try again.",
+  codeHints: {
+    plan_not_found: "There is no such plan for this account and domain: make a new one with plan_infrastructure_scan and show it to the person again.",
+    plan_expired: "The plan expired (they last 15 minutes): make a new one with plan_infrastructure_scan, show it to the person again and ask for a new yes.",
+    plan_used: "That plan was already confirmed: read its scan with get_infrastructure_scan. A new scan needs a new plan and a new yes.",
+    scan_in_progress: "A scan of this domain is already queued or running: read it with get_infrastructure_scan and wait for it to finish.",
+    confirmation_required: "Nothing was started: confirm must be true, and only after the person explicitly said yes to the whole plan.",
+    authorization_required: "Nothing was started: authorized must be true, and only after the person explicitly agreed to the attestation sentence (the IP addresses are theirs, or they are authorised by their owner to test them). Show it to them and ask.",
+    rate_limited: "A limit was reached (10 plans an hour, one scan per domain per 24 hours, three per account a day). Wait for retryAfterSeconds, then try again.",
+  },
+};
+
+/** The id of the domain a tool is about: the given id, or the one the account lists under that name. */
+async function infraDomainId(
+  { domain_id, domain }: { domain_id?: string; domain?: string },
+  context: ToolContext,
+): Promise<{ id: string } | { answer: AccountRefusal }> {
+  const given = domain_id?.trim();
+  if (given) return { id: given };
+  if (!domain?.trim()) return { answer: { ok: false as const, status: 400, error: "domain_id or domain is required" } };
+  const listed = await accountCall<DomainsResponse>("GET", "/domains", context, undefined, INFRA_REFUSAL);
+  if (!listed.ok) return { answer: listed.answer };
+  const name = domainName(domain);
+  const found = (listed.data.domains ?? []).find((entry) => entry.domain === name)?.id;
+  if (!found) {
+    return {
+      answer: {
+        ok: false as const,
+        status: 404,
+        error: `No domain "${name}" in this account.`,
+        hint: "Call verify_domain with it first, or list_domains to see the account's domains.",
+      },
+    };
+  }
+  return { id: found };
+}
+
+/** The plan's attestation (`{ version, text: { it, en } }`), passed on as is for the assistant to show. */
+function attestationOf(plan: Record<string, unknown>): unknown {
+  return plan.attestation ?? null;
+}
+
+export async function planInfrastructureScan(args: { domain_id?: string; domain?: string }, context: ToolContext) {
+  const resolved = await infraDomainId(args, context);
+  if ("answer" in resolved) return resolved.answer;
+  const answer = await accountCall<{ plan?: Record<string, unknown> }>(
+    "POST",
+    `/domains/${encodeURIComponent(resolved.id)}/infrastructure-scans/plan`,
+    context,
+    undefined,
+    INFRA_REFUSAL,
+  );
+  if (!answer.ok) return answer.answer;
+  const plan = answer.data.plan;
+  if (!plan || typeof plan !== "object" || typeof plan.planId !== "string") return UNREACHABLE;
+  return {
+    ok: true as const,
+    scansNothingYet: true as const,
+    plan,
+    mustShowThePerson:
+      "Show the person this WHOLE plan before anything else: every target (host, address, port, protocol, why, connections), the hosts left out (skipped) and why, the totals and the estimated duration, the doesNot text and the warning, and the attestation sentence the person must agree to. Do not summarise it away.",
+    attestation: attestationOf(plan),
+    next: `Ask the person whether to run exactly this plan, and show them the attestation sentence (answer.attestation.text, in their language) (the IP addresses are theirs, or they are authorised by their owner to test them). Only after a clear, explicit yes to the plan AND the person's own agreement to that sentence, call start_infrastructure_scan with plan_id "${plan.planId}" and domain_id "${String(plan.domainId ?? resolved.id)}" (confirm is true; authorized is the person's own statement, which you pass on only after they agreed to the sentence, never on your own), before the plan expires at ${String(plan.expiresAt ?? "its expiry")}. If they decline or do not answer, do nothing: nothing was scanned and the plan simply expires.`,
+  };
+}
+
+export async function startInfrastructureScan(
+  args: { plan_id: string; confirm: true; authorized: true; domain_id?: string; domain?: string },
+  context: ToolContext,
+) {
+  if (args.confirm !== true) {
+    return {
+      ok: false as const,
+      status: 400,
+      code: "confirmation_required",
+      error: "confirm must be true, and only after the person explicitly said yes to the whole plan.",
+    };
+  }
+  if (args.authorized !== true) {
+    return {
+      ok: false as const,
+      status: 400,
+      code: "authorization_required",
+      error: "authorized must be true, and only after the person explicitly agreed to the attestation sentence of the plan.",
+    };
+  }
+  const resolved = await infraDomainId(args, context);
+  if ("answer" in resolved) return resolved.answer;
+  const answer = await accountCall<{ scan?: Record<string, unknown> }>(
+    "POST",
+    `/domains/${encodeURIComponent(resolved.id)}/infrastructure-scans`,
+    context,
+    { planId: args.plan_id, confirm: true, authorized: true },
+    INFRA_REFUSAL,
+  );
+  if (!answer.ok) return answer.answer;
+  const scan = answer.data.scan;
+  if (!scan || typeof scan !== "object" || typeof scan.id !== "string") return UNREACHABLE;
+  return {
+    ok: true as const,
+    scan,
+    next: `The scan is queued and runs on our servers. Read it with get_infrastructure_scan (scan_id "${scan.id}", domain_id "${resolved.id}"): it usually takes a few minutes, so check again after about a minute rather than in a loop. Results are for the owner only and are not part of any score.`,
+  };
+}
+
+/**
+ * VPN portal identifications of a scan, compact: the vendor, how sure it is (strong, weak or insufficient, owner
+ * decision 2026-12-04) and every marker that matched with its strength. A lone weak marker has no vendor, only `possibleVendor`.
+ */
+export function vpnDetections(results: unknown): { target: string; vendor: string | null; possibleVendor: string | null; confidence: string; evidence: string[] }[] {
+  if (!Array.isArray(results)) return [];
+  return results.flatMap((r) => {
+    const x = r as { protocol?: unknown; host?: unknown; ip?: unknown; port?: unknown; facts?: Record<string, unknown> };
+    const f = x?.facts;
+    if (x?.protocol !== "https_vpn" || !f || typeof f.confidence !== "string") return [];
+    const evidence = (Array.isArray(f.evidence) ? f.evidence : []).flatMap((e) => {
+      const m = e as { marker?: unknown; strength?: unknown; path?: unknown };
+      return typeof m?.marker === "string" ? [`${m.marker} (${String(m.strength)}, ${String(m.path ?? "")})`] : [];
+    });
+    return [
+      {
+        target: `${String(x.host)} ${String(x.ip)}:${String(x.port)}`,
+        vendor: typeof f.vendor === "string" ? f.vendor : null,
+        possibleVendor: typeof f.possibleVendor === "string" ? f.possibleVendor : null,
+        confidence: f.confidence,
+        evidence,
+      },
+    ];
+  });
+}
+
+export async function getInfrastructureScan(args: { domain_id?: string; domain?: string; scan_id?: string }, context: ToolContext) {
+  const resolved = await infraDomainId(args, context);
+  if ("answer" in resolved) return resolved.answer;
+  const scanId = args.scan_id?.trim();
+  if (scanId) {
+    const one = await accountCall<{ scan?: Record<string, unknown> }>(
+      "GET",
+      `/domains/${encodeURIComponent(resolved.id)}/infrastructure-scans/${encodeURIComponent(scanId)}`,
+      context,
+      undefined,
+      INFRA_REFUSAL,
+    );
+    if (!one.ok) return one.answer;
+    const scan = one.data.scan;
+    if (!scan || typeof scan !== "object" || typeof scan.status !== "string") return UNREACHABLE;
+    const running = scan.status === "queued" || scan.status === "running";
+    return {
+      ok: true as const,
+      scan,
+      vpnDetections: vpnDetections(scan.results),
+      next: running
+        ? "The scan has not finished: ask again in about a minute (progress shows how far it is)."
+        : scan.status === "failed"
+          ? "The scan failed (see error). A new scan needs a new plan and the person's yes."
+          : "Report the findings by severity (fail, then warn), each with its todo line, in the person's language. These results are for the owner only and are not part of any score.",
+    };
+  }
+  const list = await accountCall<{ scans?: Record<string, unknown>[] }>(
+    "GET",
+    `/domains/${encodeURIComponent(resolved.id)}/infrastructure-scans`,
+    context,
+    undefined,
+    INFRA_REFUSAL,
+  );
+  if (!list.ok) return list.answer;
+  const scans = list.data.scans ?? [];
+  return {
+    ok: true as const,
+    scans,
+    count: scans.length,
+    next: scans.length === 0 ? "No infrastructure scan yet: plan_infrastructure_scan builds a plan to show the person." : "Give scan_id to read one scan with its results.",
+  };
+}
+
+/* ---------- notifications and weekly scheduled audits ---------- */
+
+const NOTIFY_SIGN_IN_REQUIRED: AccountRefusal = {
+  ...SIGN_IN_REQUIRED,
+  error: "Sign in to an NFW account to manage notifications and scheduled audits.",
+  hint: `Connect this server by signing in to your NFW account (OAuth), or use an API key made in your account: ${MCP_KEYS_URL}. An anonymous API key or no account cannot hold notification settings.`,
+};
+
+const NOTIFICATION_HINTS: Record<string, string> = {
+  channel_not_connected: "Telegram is not linked to this account: connect it with connect_telegram (the person opens the link in Telegram and presses Start), then send the test again. This answer is Telegram only: an email test needs no setup.",
+  schedule_limit: "The account already has as many ENABLED weekly schedules as its priority allows (the limit field; paused schedules never count): remove one with unschedule_audit, or pause one (schedule_audit with enabled: false), before adding or enabling another. Raising the account's priority raises the limit.",
+  telegram_unavailable: "The Telegram bot is not configured, or could not be reached just now (retryAfterSeconds is given when it is a temporary failure: try again after it). Email still works: send_test_notification with channel email, or update_notifications with email: true.",
+  email_unavailable: "This service cannot send email right now (no mailer is set up), so an email test cannot be sent. Telegram still works if it is connected. Do not retry in a loop.",
+  send_failed: "The test could not be delivered to that channel. It did not use up the hourly allowance of tests. Check the channel with get_notifications and try again in a while.",
+  schedule_not_found: "The account has no schedule with that id. get_notifications lists the account's schedules.",
+  invalid_input: "The input was refused: check the rule names, the timezone (an IANA name such as Europe/Rome or UTC; an offset such as +03:00 is not accepted), the weekday (1 to 7), the time (HH:MM) and the url.",
+  content_policy: "That site is a kind we do not audit (the content policy refuses it), so it cannot be scheduled. Do not retry.",
+  unresolvable: "The site's domain does not resolve, so a weekly audit of it would only fail. Check the spelling of the address, then try again.",
+  private_address: "The site's domain resolves to a private address, which is never audited. Give a public website.",
+  payload_too_large: "The request body was too large (over 16 KiB). Send less.",
+};
+
+const NOTIFICATION_REFUSAL: RefusalFor = {
+  again: "get_notifications",
+  hint: "Notification settings belong to the signed in account.",
+  rateHint: "A limit was reached (an account can send 5 test notifications, request 10 Telegram links and make 60 settings or schedule changes an hour). Wait for retryAfterSeconds, then try again.",
+  codeHints: NOTIFICATION_HINTS,
+};
+
+/** One call of the notification routes: like the domain routes, relayed for the caller, with the notification refusals worded. */
+async function notifyCall(method: "GET" | "POST", path: string, context: ToolContext, body?: unknown) {
+  const answer = await accountCall<NotificationsResponse>(method, path, context, body, NOTIFICATION_REFUSAL);
+  if (!answer.ok && answer.answer === SIGN_IN_REQUIRED) return { ok: false as const, answer: NOTIFY_SIGN_IN_REQUIRED };
+  return answer;
+}
+
+const BLANK_TIMEZONE = {
+  ok: false as const,
+  status: 400,
+  code: "invalid_input",
+  error: "timezone must not be blank: give an IANA name such as Europe/Rome, or leave it out.",
+  hint: NOTIFICATION_HINTS.invalid_input,
+};
+
+const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const RULE_ORDER = ["auditFinished", "scoreDrop", "certificateExpiring", "blacklisted", "classificationChanged", "rankChanged"] as const;
+
+function scheduleLine(schedule: NotificationSchedule): string {
+  const day = WEEKDAYS[schedule.weekday - 1] ?? `day ${schedule.weekday}`;
+  const state = !schedule.enabled
+    ? "paused (enabled: false, no audit runs)"
+    : schedule.overLimit
+      ? "enabled but will not run: over your limit"
+      : `enabled, next run ${schedule.nextRunAt ?? "not planned yet"}`;
+  return `${schedule.website}: every ${day} at ${schedule.time} (${schedule.timezone}), ${state}${schedule.lastError ? `, last error: ${schedule.lastError}` : ""}`;
+}
+
+/** The settings in words an assistant can repeat without inventing the rest. */
+function notificationsSummary(view: NotificationsView): string {
+  const rules = view.rules ?? ({} as NotificationsView["rules"]);
+  const telegram = view.telegram?.connected ? "connected" : "not connected";
+  const email = view.email?.enabled ? `on (${view.email.address})` : `off (${view.email?.address ?? "no address"})`;
+  const ruleText = RULE_ORDER.map((id) => `${id} ${rules[id] ? "on" : "off"}`).join(", ");
+  const schedules = view.schedules ?? [];
+  const used = view.limits?.used ?? schedules.filter((entry) => entry.enabled).length;
+  const max = view.limits?.maxSchedules;
+  const over = schedules.filter((entry) => entry.enabled && entry.overLimit).length;
+  const lines = [
+    `Channels: Telegram ${telegram}; email ${email}.`,
+    `Rules: ${ruleText}.`,
+    `Timezone: ${view.timezone} (the account's timezone is every schedule's: changing it moves all of them).`,
+    "Notifications are triggered only by audits: the person's own audits and their weekly scheduled audits. Nothing is checked between audits.",
+    view.ownsDomains
+      ? "certificateExpiring can fire for sites covered by the account's verified domains."
+      : "certificateExpiring needs a verified domain covering the site (verify_domain, check_domain): the account has none, so it cannot fire yet.",
+    schedules.length === 0 ? "Weekly scheduled audits: none." : `Weekly scheduled audits: ${schedules.map(scheduleLine).join("; ")}.`,
+    `Enabled schedules used: ${used} of ${max ?? "?"} (paused ones do not count; the maximum grows with the account's priority).`,
+  ];
+  const beyond = over || (typeof max === "number" && used > max ? used - max : 0);
+  if (beyond > 0) {
+    lines.push(
+      `${beyond} enabled schedule${beyond === 1 ? " is" : "s are"} over the limit and will not run (only the oldest ${max ?? "?"} enabled ones run): pause or remove one with schedule_audit (enabled: false) or unschedule_audit, or raise the account's priority.`,
+    );
+  }
+  return lines.join(" ");
+}
+
+/** The settings as an answer: the view's fields beside `ok` and the summary. A body without the view is not the backend's. */
+function viewAnswer(data: NotificationsResponse, extra: Record<string, unknown> = {}) {
+  const view = data.notifications;
+  if (!view || typeof view !== "object" || typeof view.rules !== "object" || !Array.isArray(view.schedules)) return UNREACHABLE;
+  return { ok: true as const, ...view, summary: notificationsSummary(view), ...extra };
+}
+
+export async function getNotifications(_args: Record<string, never>, context: ToolContext) {
+  const answer = await notifyCall("GET", "/notifications", context);
+  if (!answer.ok) return answer.answer;
+  const view = answer.data.notifications;
+  // A null botUsername is a bot that is not configured or not reachable just now: connecting Telegram cannot work.
+  const botUnavailable = view?.telegram?.botUsername === null;
+  const noChannel = !view?.telegram?.connected && !view?.email?.enabled;
+  return viewAnswer(answer.data, {
+    next: noChannel
+      ? botUnavailable
+        ? "No channel is on and the Telegram bot is unavailable right now (not configured, or unreachable): update_notifications (email: true) turns email on; Telegram can be tried again later."
+        : "No channel is on: connect_telegram or update_notifications (email: true) turns one on."
+      : "update_notifications changes rules, email and timezone (changing the timezone moves every schedule); schedule_audit adds a weekly audit.",
+  });
+}
+
+export async function updateNotifications(
+  { rules, email, timezone }: { rules?: Partial<Record<(typeof RULE_ORDER)[number], boolean>>; email?: boolean; timezone?: string },
+  context: ToolContext,
+) {
+  if (timezone !== undefined && !timezone.trim()) return BLANK_TIMEZONE;
+  const named = rules ? Object.keys(rules).filter((key) => (rules as Record<string, unknown>)[key] !== undefined) : [];
+  if (named.length === 0 && email === undefined && timezone === undefined) {
+    return { ok: false as const, status: 400, error: "Nothing to change: give rules, email or timezone.", hint: "get_notifications shows the current settings." };
+  }
+  const body = {
+    ...(named.length ? { rules } : {}),
+    ...(email !== undefined ? { emailEnabled: email } : {}),
+    ...(timezone !== undefined ? { timezone: timezone.trim() } : {}),
+  };
+  const answer = await notifyCall("POST", "/notifications/settings", context, body);
+  if (!answer.ok) return answer.answer;
+  return viewAnswer(
+    answer.data,
+    timezone !== undefined ? { next: "The timezone is now the account's and every schedule's: the schedules were planned again on the new wall clock." } : {},
+  );
+}
+
+export async function connectTelegram(_args: Record<string, never>, context: ToolContext) {
+  const answer = await notifyCall("POST", "/notifications/telegram/link", context, {});
+  if (!answer.ok) return answer.answer;
+  const link = answer.data.telegram;
+  if (!link || typeof link.deepLink !== "string" || !link.deepLink || typeof link.expiresAt !== "string") return UNREACHABLE;
+  return {
+    ok: true as const,
+    deepLink: link.deepLink,
+    expiresAt: link.expiresAt,
+    message: `Open this link in Telegram and press Start to connect the account: ${link.deepLink} It works once and expires at ${link.expiresAt} (15 minutes); asking again gives a new link and cancels this one.`,
+    next: "After the person has opened it, call get_notifications: telegram.connected is true once the link is used.",
+  };
+}
+
+export async function disconnectTelegram(_args: Record<string, never>, context: ToolContext) {
+  const answer = await notifyCall("POST", "/notifications/telegram/unlink", context, {});
+  if (!answer.ok) return answer.answer;
+  return viewAnswer(answer.data, { next: "Telegram is disconnected. connect_telegram connects it again." });
+}
+
+export async function sendTestNotification({ channel }: { channel: "telegram" | "email" }, context: ToolContext) {
+  const answer = await notifyCall("POST", "/notifications/test", context, { channel });
+  if (!answer.ok) return answer.answer;
+  const sent = answer.data.sent;
+  if (!sent || typeof sent !== "object" || typeof sent.channel !== "string") return UNREACHABLE;
+  return {
+    ok: true as const,
+    sent,
+    message: `A test notification was sent to ${sent.channel}${sent.channel === "email" ? " (to the account's own address; it works even while email notifications are off)" : ""}.`,
+    next: "Ask the person to confirm it arrived.",
+  };
+}
+
+export async function scheduleAudit(
+  { url, weekday, time, timezone, enabled }: { url: string; weekday?: number; time?: string; timezone?: string; enabled?: boolean },
+  context: ToolContext,
+) {
+  if (timezone !== undefined && !timezone.trim()) return BLANK_TIMEZONE;
+  const homepage = homepageUrl(url);
+  if (await isOptedOut(homepage)) return OPTED_OUT;
+  const body = {
+    url: homepage,
+    ...(weekday !== undefined ? { weekday } : {}),
+    ...(time !== undefined ? { time } : {}),
+    ...(timezone !== undefined ? { timezone: timezone.trim() } : {}),
+    ...(enabled !== undefined ? { enabled } : {}),
+  };
+  const answer = await notifyCall("POST", "/notifications/schedules", context, body);
+  // The backend enforces the opt out itself: its refusal is the same answer our own check gives.
+  if (!answer.ok) return answer.answer.status === 403 && answer.answer.code === "opted_out" ? OPTED_OUT : answer.answer;
+  const schedule = answer.data.schedule;
+  if (!schedule || typeof schedule !== "object" || typeof schedule.id !== "string") return UNREACHABLE;
+  const created = answer.data.created ?? answer.status === 201;
+  const state = !schedule.enabled
+    ? "It is paused: no audit runs until it is enabled (schedule_audit with enabled: true)."
+    : schedule.overLimit
+      ? "It is enabled but will not run: over your limit (the account's priority allows fewer enabled schedules). Pause or remove another schedule, or raise the priority."
+      : "It is enabled.";
+  return {
+    ok: true as const,
+    schedule,
+    /** `false` when the site already had a schedule: it was updated, not duplicated. */
+    created,
+    summary: `${created ? "Scheduled" : "This site was already scheduled, so its existing schedule was updated (only what was sent changed; the same values again change nothing)"}: ${scheduleLine(schedule)}. ${state}`,
+    next: "Audit results trigger the account's notifications: get_notifications shows the rules and channels, unschedule_audit removes a schedule.",
+  };
+}
+
+/** A site's key as the backend stores it: the host in lower case without "www.", then the path without trailing slashes, then the query. */
+function scheduleKey(website: string): string | null {
+  try {
+    const text = website.trim();
+    const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`);
+    const host = url.hostname.toLowerCase().replace(/^www\./, "");
+    return host ? host + url.pathname.replace(/\/+$/, "") + url.search : null;
+  } catch {
+    return null;
+  }
+}
+
+const hostOfKey = (key: string) => key.split(/[/?]/, 1)[0];
+
+export async function unscheduleAudit({ schedule_id, url }: { schedule_id?: string; url?: string }, context: ToolContext) {
+  const id = schedule_id?.trim();
+  const site = url?.trim();
+  if ((id ? 1 : 0) + (site ? 1 : 0) !== 1) {
+    return { ok: false as const, status: 400, error: "Give exactly one of schedule_id or url.", hint: "get_notifications lists the schedules with their ids." };
+  }
+  let target = id;
+  if (!target) {
+    const listed = await notifyCall("GET", "/notifications", context);
+    if (!listed.ok) return listed.answer;
+    const wanted = scheduleKey(site!);
+    const schedules = listed.data.notifications?.schedules ?? [];
+    const keyOf = (entry: NotificationSchedule) => scheduleKey(entry.website) ?? scheduleKey(entry.websiteKey);
+    // The exact site first (host, path and query); the host alone only when it leaves no doubt.
+    const exact = wanted === null ? undefined : schedules.find((entry) => entry.websiteKey === wanted || keyOf(entry) === wanted);
+    if (exact) {
+      target = exact.id;
+    } else {
+      const sameHost = wanted === null ? [] : schedules.filter((entry) => {
+        const key = keyOf(entry);
+        return key !== null && hostOfKey(key) === hostOfKey(wanted);
+      });
+      if (sameHost.length > 1) {
+        return {
+          ok: false as const,
+          status: 409,
+          code: "ambiguous_schedule",
+          error: `"${wanted}" matches ${sameHost.length} schedules of this account, and none is that exact site: ${sameHost.map((entry) => `${entry.id} (${entry.website})`).join(", ")}.`,
+          hint: "Nothing was removed. Call unschedule_audit again with the schedule_id of the one to remove, or the full address of its page.",
+          candidates: sameHost.map((entry) => ({ id: entry.id, website: entry.website })),
+        };
+      }
+      target = sameHost[0]?.id;
+    }
+    if (!target) {
+      return {
+        ok: false as const,
+        status: 404,
+        code: "schedule_not_found",
+        error: `No scheduled audit for "${wanted ?? site}" in this account.`,
+        hint: NOTIFICATION_HINTS.schedule_not_found,
+      };
+    }
+  }
+  const answer = await notifyCall("POST", `/notifications/schedules/${encodeURIComponent(target)}/remove`, context, {});
+  if (!answer.ok) return answer.answer;
+  if (answer.data.removed !== true) return UNREACHABLE;
+  return { ok: true as const, removed: true as const, scheduleId: target, next: "The schedule is removed; no more weekly audits run for it. get_notifications shows what is left." };
+}
+
 /** The audit id (or slug) and hidden token of what the person gave: an id, a slug, or the address of the report. */
 function auditReference(input: string): { id: string; token?: string } {
   const text = input.trim();
@@ -2094,7 +2547,7 @@ export async function getVulnerabilities(
 const firstOf = <T>(list: readonly T[] | null | undefined, max: number): T[] => (list ?? []).slice(0, max);
 
 const SECURITY_REPORT_CAVEAT =
-  "The Security score is our own measure (rules in get_security_score_rules), not an industry standard. It rests on what the scanner saw on the homepage: the certificate and TLS handshake of the host, the headers and cookies of the page, the domain's SPF and DMARC records, and the technology versions detected (matched against known CVEs, which may be incomplete). A group the audit could not measure is left out and the others are rescaled (coverage below 1); a missing figure is never a failure. Present findings as a starting point, never as a penetration test.";
+  "The Security score is our own measure (rules in get_security_score_rules), not an industry standard. It rests on what the scanner saw on the homepage: the certificate and TLS handshake of the host, the headers and cookies of the page, the domain's SPF, DMARC, DKIM, MTA-STS and TLS-RPT records, its CAA and DNSSEC, the post-quantum key exchange a modern client negotiates and the technology versions detected (matched against known CVEs, which may be incomplete). A group the audit could not measure is left out and the others are rescaled (coverage below 1); a missing figure is never a failure. Present findings as a starting point, never as a penetration test.";
 
 /** The owner's security report in a compact, readable shape: the score and what moved it first, then the facts behind each group. */
 export function securityReportOf(data: SecurityReportResponse) {
@@ -2173,7 +2626,147 @@ export function securityReportOf(data: SecurityReportResponse) {
     headers: { present, missing, values: headerValues ? Object.fromEntries(Object.entries(headerValues).filter(([, value]) => value !== null)) : null },
     cookies: data.cookies === null || data.cookies === undefined ? null : firstOf(data.cookies, 50),
     emailAuth: data.emailAuth ?? null,
+    postQuantum: postQuantumOf(data),
+    pqReadiness: pqReadinessOf(data),
+    pqSurface: pqSurfaceOf(data),
+    pqCertificate: pqCertificateOf(data),
+    ech: echOf(data),
+    dns: data.dns ?? null,
+    acnChecklist: data.acn ?? null,
+    whoFixes: (data.whoFixes ?? []).map((item) => `${item.finding}: ${fixerLabel(item.fixer)}`),
+    upgradeHints: (data.hints ?? []).map((hint) => ({ code: hint.code, text: hint.text.en })),
     caveat: SECURITY_REPORT_CAVEAT,
+  };
+}
+
+const FIXER_LABELS: Record<string, string> = {
+  you: "you (the site's owner)",
+  host: "your host",
+  cdn: "your CDN",
+  platform: "your platform",
+  mailProvider: "your mail provider",
+  nobodyYet: "nobody yet (not available in public hierarchies)",
+};
+
+function fixerLabel(fixer: { kind: string; name: string | null }): string {
+  const base = FIXER_LABELS[fixer.kind] ?? fixer.kind;
+  return fixer.name ? `${base} (${fixer.name})` : base;
+}
+
+const POST_QUANTUM_MEANING =
+  "Harvest now, decrypt later: traffic recorded today can be decrypted once a large quantum computer exists, so what matters is whether the key exchange of a visit to this site is post-quantum (a hybrid group such as X25519MLKEM768, which every current browser offers) or classical. hybrid null means no client of ours able to offer a hybrid group could ask (OpenSSL older than 3.5): that is unknown, never a finding. splitHello checks the site still opens when the post-quantum ClientHello arrives in two pieces (tldr.fail): fail means Chrome 124+ cannot open it. Nothing here moves the score except a failing split hello and a classical group in TLS 1.3 (rules 1.1.0).";
+
+/** The post-quantum part of the owner's report; null for an audit from before the fields. */
+function postQuantumOf(data: SecurityReportResponse) {
+  const pq = data.pq;
+  if (!pq) return null;
+  return {
+    status: pq.frontDoor.status,
+    group: pq.frontDoor.group,
+    hybrid: pq.frontDoor.hybrid,
+    protocol: pq.frontDoor.protocol,
+    splitHello: pq.splitHello,
+    clients: pq.client,
+    meaning: POST_QUANTUM_MEANING,
+  };
+}
+
+const PQ_READINESS_MEANING =
+  "Level 0 broken (the site fails a post-quantum client), 1 classical key exchange, 2 the front door is hybrid, 3 every probed host is hybrid, 4 also crypto-agile (CAA, DNSSEC, MTA-STS, modern DKIM). It is our own reading, never part of the Security score; cappedAt says what the audit could not prove (SSH and JWKS are never assessed). A host that could not be reached or probed is unknown, never classical.";
+
+/** The post-quantum readiness level and why; null for an audit from before it. */
+function pqReadinessOf(data: SecurityReportResponse) {
+  const r = data.pqReadiness;
+  if (!r) return null;
+  return {
+    level: r.level,
+    label: r.label,
+    reason: r.reason,
+    cappedAt: r.cappedAt,
+    capReason: r.capReason,
+    // What the level's definition asks for and we do not measure (SSH, JWKS rotation): a 3 or 4 is "of what we measured".
+    notAssessed: r.notAssessed ?? [],
+    lagging: firstOf(r.lagging, 10),
+    basis: r.basis,
+    meaning: PQ_READINESS_MEANING,
+  };
+}
+
+/** Post-quantum signatures in the served chain; "none" only means none was served to a scanner that asks for them. */
+function pqCertificateOf(data: SecurityReportResponse) {
+  const c = data.pqCertificate;
+  if (!c) return null;
+  return {
+    status: c.status,
+    clientOffersPqSignatures: c.clientOffersPqSignatures ?? null,
+    leaf: c.leaf,
+    chain: firstOf(c.chain, 10),
+    merkleTreeCertificates: c.merkleTreeCertificates,
+    text: c.text.en,
+    prepare: c.prepare.en,
+  };
+}
+
+/** The audited host's HTTPS record and ECH: its own, the apex apart (an HTTPS record belongs to one name). */
+function echOf(data: SecurityReportResponse) {
+  const e = data.ech;
+  if (!e) return null;
+  return {
+    httpsRecord: e.httpsRecord,
+    echPresent: e.echPresent,
+    echPq: e.echPq,
+    apex: e.apex,
+    names: firstOf(e.names, 3).map((n) => ({
+      name: n.name,
+      lookup: n.lookup,
+      records: firstOf(n.https, 8).map((r) => ({
+        priority: r.priority,
+        target: r.target,
+        via: r.via,
+        alpn: r.alpn,
+        port: r.port,
+        echPresent: r.ech.present,
+        echKems: r.ech.configs.map((c) => `${c.kem ?? "unknown"}${c.pq === true ? " (post-quantum)" : ""}`),
+        echPublicName: r.ech.configs[0]?.publicName ?? null,
+      })),
+    })),
+    informational: e.informational,
+    text: e.text.en,
+  };
+}
+
+const hostLine = (h: PqHostReading) =>
+  `${h.host} (${h.role}): ${h.reachable === false ? `handshake refused${h.reason ? ` (${h.reason})` : ""}` : h.hybrid === true ? `hybrid ${h.group ?? ""}`.trim() : h.hybrid === false ? `classical ${h.group ?? ""}`.trim() : `unknown${h.reason ? ` (${h.reason})` : ""}`}`;
+
+/** The active probes in a compact shape: the main host's matrix and preference, counts and the first hosts of each kind. */
+function pqSurfaceOf(data: SecurityReportResponse) {
+  const s = data.pqSurface;
+  if (!s) return null;
+  const hostsByState = (hybrid: boolean | null) => s.hosts.filter((h) => h.hybrid === hybrid);
+  return {
+    truncated: s.truncated,
+    client: s.client,
+    main: {
+      ...s.main,
+      // A TLS 1.2-only server cannot take a TLS 1.3 group: "not_applicable" is no finding, never "refused".
+      ...(s.main.tls12Only ? { note: "TLS 1.2 only: the TLS 1.3 group probes are not applicable, which is not a finding." } : {}),
+      // "takes_classical" only says no retry was needed (a one-list server config answers so): not a weakness.
+      ...(s.main.preference?.verdict === "takes_classical"
+        ? { preferenceNote: "Informational, not a weakness: the server completed X25519 without a retry; browsers send a hybrid key share first and are served the hybrid when it is enabled." }
+        : {}),
+    },
+    hosts: {
+      total: s.hosts.length,
+      hybrid: hostsByState(true).length,
+      classical: hostsByState(false).length,
+      unknown: hostsByState(null).length,
+      notHybrid: firstOf(s.hosts.filter((h) => h.hybrid !== true), 15).map(hostLine),
+      thirdParties: firstOf(s.hosts.filter((h) => h.role === "third_party"), 10).map(hostLine),
+    },
+    mx: { status: s.mx.status, reason: s.mx.reason, hosts: firstOf(s.mx.hosts, 3).map(hostLine) },
+    ct: { source: s.ct.source, total: s.ct.total, probed: s.ct.probed, sample: firstOf(s.ct.names, 10) },
+    keyReuse: firstOf(s.keyReuse, 5).map((k) => ({ hosts: firstOf(k.hosts, 10) })),
+    dropped: s.dropped,
   };
 }
 
@@ -2202,9 +2795,9 @@ export async function getSecurityReport(
 const SECURITY_SCORE_MEANING =
   "A 0 to 100 measure of how well a site's homepage is secured, our own and not an industry standard: the score is configuration points (100, in eight groups) minus a malus for known vulnerabilities of the detected technologies, capped when something fundamental is wrong. Only the score and its rules version are public; the breakdown, the certificate, TLS, headers, cookies and email records behind it are for the verified owner of the domain (get_security_report).";
 
-/** The Security score's rules, version 1.0.0: the backend's `security-score/rules.ts`, written out. */
+/** The Security score's rules, version 1.1.0: the backend's `security-score/rules.ts`, written out. */
 export const SECURITY_SCORE_RULES = {
-  version: "1.0.0",
+  version: "1.1.0",
   scale: "0 to 100, one decimal",
   formula: "score = min(caps, max(0, configuration - vulnerability malus)); configuration = points kept over the groups that could be measured, rescaled to 100",
   groups: [
@@ -2231,6 +2824,8 @@ export const SECURITY_SCORE_RULES = {
         "no forward secrecy: 5",
         "non AEAD cipher (not GCM, CHACHA20 or CCM): 3",
         "TLS 1.0 accepted: 5; TLS 1.1 accepted: 3",
+        "(1.1.0) the post-quantum ClientHello breaks when sent in two TCP writes while an X25519-only handshake completes (tldr.fail: Chrome 124+ cannot open the site): 10",
+        "(1.1.0) TLS 1.3 negotiated a classical key exchange although our client offered a hybrid post-quantum group: 2. Only when the client could offer one; an unknown reading never deducts",
       ],
     },
     {
@@ -2277,6 +2872,7 @@ export const SECURITY_SCORE_RULES = {
       deductions: [
         "no SPF record: 4; SPF ending in +all: 4; no all or ?all: 2",
         "no DMARC record: 6; DMARC policy none: 3",
+        "(1.1.0) a DKIM key of RSA under 2048 bits at a common selector: 3 (selectors not found, or a lookup that timed out, never deduct)",
       ],
     },
     {
@@ -2292,7 +2888,7 @@ export const SECURITY_SCORE_RULES = {
     { id: "legacy-protocol-only", cap: 50, when: "the best TLS protocol the server speaks is below TLS 1.2" },
   ],
   coverage:
-    "A group with no input (an older audit has no header values, cookies, email records, legacy TLS probe or chain) is left out and the others are rescaled to 100. coverage (0 to 1, in get_security_report) is the share of the 100 points that could be measured. A missing figure never counts as a failure.",
+    "A group with no input (an older audit has no header values, cookies, email records, legacy TLS probe or chain) is left out and the others are rescaled to 100. An audit from before rules 1.1.0 has no post-quantum or DKIM data: it is scored as before, nothing is deducted for what was never measured. coverage (0 to 1, in get_security_report) is the share of the 100 points that could be measured. A missing figure never counts as a failure.",
   vulnerabilities: {
     counted: "only affected CVE matches of technologies with a detected version; possible matches count 0",
     perCve: { critical: 8, high: 4, medium: 1.5, low: 0.5, unknown: 1 },

@@ -4,7 +4,7 @@ import { answerOptOutCheck } from "../helpers/optOut.js";
 import { useContentFixtures } from "../helpers/content.js";
 
 /**
- * get_security_score_rules: a static answer (the rules 1.0.0 written out in
+ * get_security_score_rules: a static answer (the rules 1.1.0 written out in
  * tools.ts) plus two addresses built from the website's `site` content document.
  * It calls no dashboard and no backend, sends no credential and touches no site.
  */
@@ -60,10 +60,21 @@ describe("get_security_score_rules: answer shape", () => {
     expect(JSON.parse(JSON.stringify(answer))).toEqual(answer);
   });
 
-  it("current equals the rules' own version, 1.0.0", async () => {
+  it("current equals the rules' own version, 1.1.0", async () => {
     const answer = (await getSecurityScoreRules({})) as Loose;
-    expect(answer.current).toBe("1.0.0");
+    expect(answer.current).toBe("1.1.0");
     expect(answer.rules.version).toBe(answer.current);
+  });
+
+  it("1.1.0 (2026-12-04): the post-quantum and DKIM deductions are listed, each saying an unknown reading never deducts", async () => {
+    const answer = (await getSecurityScoreRules({})) as Loose;
+    const by = Object.fromEntries(answer.rules.groups.map((g: Loose) => [g.id, g.deductions as string[]]));
+    expect(by.tls.some((d: string) => /split|two TCP writes/.test(d) && d.endsWith(": 10"))).toBe(true);
+    expect(by.tls.some((d: string) => /classical key exchange/.test(d) && /unknown reading never deducts/.test(d))).toBe(true);
+    expect(by.email.some((d: string) => /DKIM/.test(d) && /RSA under 2048/.test(d) && /: 3/.test(d))).toBe(true);
+    expect(answer.rules.coverage).toContain("from before rules 1.1.0");
+    // The group maximums are unchanged: the new findings spend points of the existing groups.
+    expect(answer.rules.groups.map((g: Loose) => g.max)).toEqual([20, 15, 15, 10, 20, 5, 10, 5]);
   });
 
   it("says the score is our own measure, not an industry standard, and where the detail lives", async () => {
@@ -223,7 +234,7 @@ describe("get_security_score_rules: no upstream, no credential", () => {
 
   it("is unaffected by a failing dashboard (5xx, 429, network error): it never asks", async () => {
     stubFetch(() => new Response("x", { status: 429, headers: { "Retry-After": "30" } }));
-    expect(await getSecurityScoreRules({})).toMatchObject({ ok: true, current: "1.0.0" });
+    expect(await getSecurityScoreRules({})).toMatchObject({ ok: true, current: "1.1.0" });
     vi.stubGlobal("fetch", () => {
       throw new TypeError("fetch failed");
     });
@@ -349,7 +360,7 @@ describe("get_security_score_rules: through the MCP route", () => {
     const { body } = await call({});
     expect(body.result.isError).toBe(false);
     const parsed = JSON.parse(body.result.content[0].text);
-    expect(parsed).toMatchObject({ ok: true, current: "1.0.0" });
+    expect(parsed).toMatchObject({ ok: true, current: "1.1.0" });
     expect(parsed.rules.groups).toHaveLength(8);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
@@ -374,7 +385,7 @@ describe("get_security_score_rules: through the MCP route", () => {
   it.each(["de", "EN", "", null, 5])("refuses locale %j at the schema and never answers rules", async (locale) => {
     const { body } = await call({ locale });
     expect(body.result?.isError ?? true).toBe(true);
-    expect(JSON.stringify(body)).not.toContain('"current":"1.0.0"');
+    expect(JSON.stringify(body)).not.toContain('"current":"1.1.0"');
   });
 
   it("requires a credential: no or an unknown bearer is refused with 401", async () => {

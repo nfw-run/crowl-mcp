@@ -1,6 +1,6 @@
 {
   "name": "crowl-mcp",
-  "version": "1.17.0",
+  "version": "1.18.0",
   "description": "The MCP server of Crowl, by NFW Web Studio: its free website audit and the State of the Web data, as tools for AI assistants.",
   "private": true,
   "license": "MIT",

@@ -28,6 +28,16 @@ import {
   getSecurityReport,
   getSecurityScoreRules,
   listDomains,
+  planInfrastructureScan,
+  startInfrastructureScan,
+  getInfrastructureScan,
+  getNotifications,
+  updateNotifications,
+  connectTelegram,
+  disconnectTelegram,
+  sendTestNotification,
+  scheduleAudit,
+  unscheduleAudit,
   lookupCve,
   verifyDomain,
   getAuditScreenshot,
@@ -134,10 +144,20 @@ export function createMcpServer(context: ToolContext): McpServer {
   register<Parameters<typeof verifyDomain>[0]>("verify_domain", (args) => verifyDomain(args, context));
   register<Parameters<typeof checkDomain>[0]>("check_domain", (args) => checkDomain(args, context));
   register<Record<string, never>>("list_domains", (args) => listDomains(args, context));
+  register<Parameters<typeof planInfrastructureScan>[0]>("plan_infrastructure_scan", (args) => planInfrastructureScan(args, context));
+  register<Parameters<typeof startInfrastructureScan>[0]>("start_infrastructure_scan", (args) => startInfrastructureScan(args, context));
+  register<Parameters<typeof getInfrastructureScan>[0]>("get_infrastructure_scan", (args) => getInfrastructureScan(args, context));
   register<Parameters<typeof getVulnerabilities>[0]>("get_vulnerabilities", (args) => getVulnerabilities(args, context));
   register<Parameters<typeof getSecurityReport>[0]>("get_security_report", (args) => getSecurityReport(args, context));
   register<{ locale?: "en" | "it" }>("get_security_score_rules", (args) => getSecurityScoreRules(args));
   register<Parameters<typeof lookupCve>[0]>("lookup_cve", (args) => lookupCve(args, context));
+  register<Record<string, never>>("get_notifications", (args) => getNotifications(args, context));
+  register<Parameters<typeof updateNotifications>[0]>("update_notifications", (args) => updateNotifications(args, context));
+  register<Record<string, never>>("connect_telegram", (args) => connectTelegram(args, context));
+  register<Record<string, never>>("disconnect_telegram", (args) => disconnectTelegram(args, context));
+  register<Parameters<typeof sendTestNotification>[0]>("send_test_notification", (args) => sendTestNotification(args, context));
+  register<Parameters<typeof scheduleAudit>[0]>("schedule_audit", (args) => scheduleAudit(args, context));
+  register<Parameters<typeof unscheduleAudit>[0]>("unschedule_audit", (args) => unscheduleAudit(args, context));
 
   // The methodology as resources: the same documents `get_methodology` answers with,
   // for a client that attaches them as context without a tool call.

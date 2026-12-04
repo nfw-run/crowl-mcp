@@ -3017,6 +3017,31 @@ describe("the Security score: public score, owner only detail (get_security_repo
     expect(calls[2].url).toBe(`${DASHBOARD_API_URL}/public-scans/req-1/security?token=hid%20den`);
   });
 
+  // review r2 2026-12-04 B2-13: a server that ANSWERED by refusing the handshake (`reachable: false`) was labelled
+  // "unreachable" in the MCP summary, the opposite of the API's meaning; nothing tested the pqSurface summary.
+  it("get_security_report says a refused handshake is refused, not unreachable (B2-13)", async () => {
+    const { getSecurityReport } = await tools();
+    const host = (o: object) => ({ host: "x.example.com", role: "subdomain", reachable: null, hybrid: null, group: null, reason: null, ...o });
+    const withSurface = {
+      ...report,
+      pqSurface: {
+        version: 1, generatedAt: "2026-12-04T10:00:00.000Z", durationMs: 1, truncated: false,
+        client: { lib: "node", openssl: "3.5.0", canOfferHybrid: true },
+        main: { host: "www.example.com", matrix: null, classicalFallback: null, preference: null, reason: null },
+        hosts: [host({ host: "refused.example.com", reachable: false, reason: "refused" }), host({ host: "down.example.com", reason: "unreachable" })],
+        mx: { status: "none", reason: "no_mx", hosts: [] },
+        ct: { source: "cache", total: 0, names: [], probed: 0 },
+        keyReuse: [], dropped: { own: 0, thirdParty: 0 },
+      },
+    };
+    dashboard(() => Response.json(withSurface));
+    const answer = (await getSecurityReport({ audit: "req-1" }, USER)) as Loose;
+    const lines: string[] = JSON.stringify(answer.pqSurface).match(/[a-z.]+\.example\.com \([a-z_]+\): [^"]+/g) ?? [];
+    expect(lines.find((l) => l.startsWith("refused.example.com"))).toContain("handshake refused");
+    expect(lines.find((l) => l.startsWith("down.example.com"))).toContain("unknown (unreachable)");
+    expect(lines.join(" ")).not.toMatch(/\): unreachable/);
+  });
+
   it("get_security_report answers sign_in_required without a caller (no call made), and the same for an account that is not signed in", async () => {
     const { getSecurityReport } = await tools();
     const calls = dashboard(() => Response.json({ ok: false, error: "sign in", code: "sign_in_required" }, { status: 403 }));
@@ -3091,10 +3116,10 @@ describe("the Security score: public score, owner only detail (get_security_repo
     expect(answer.report).not.toHaveProperty("httpToHttpsVerdict");
   });
 
-  it("get_security_score_rules gives the rules 1.0.0 exactly: the groups, the caps, the CVE malus, the rescaling and the sources", async () => {
+  it("get_security_score_rules gives the rules 1.1.0 exactly: the groups, the caps, the CVE malus, the rescaling and the sources", async () => {
     const { getSecurityScoreRules, SECURITY_SCORE_RULES } = await tools();
     const answer = (await getSecurityScoreRules({})) as Loose;
-    expect(answer).toMatchObject({ ok: true, current: "1.0.0", meaning: expect.stringMatching(/our own[\s\S]*not an industry standard/), visibility: expect.stringContaining("get_security_report") });
+    expect(answer).toMatchObject({ ok: true, current: "1.1.0", meaning: expect.stringMatching(/our own[\s\S]*not an industry standard/), visibility: expect.stringContaining("get_security_report") });
     const max = Object.fromEntries(SECURITY_SCORE_RULES.groups.map((g) => [g.id, g.max]));
     expect(max).toEqual({ certificate: 20, tls: 15, https: 15, mixedContent: 10, headers: 20, cookies: 5, email: 10, ipReputation: 5 });
     expect(Object.values(max).reduce((a, b) => a + b, 0)).toBe(100);
@@ -3126,7 +3151,7 @@ describe("the Security score: public score, owner only detail (get_security_repo
     });
     const { getSecurityScoreRules } = await tools();
     const answer = (await getSecurityScoreRules({})) as Loose;
-    expect(answer).toMatchObject({ ok: true, current: "1.0.0", changelogUrl: null });
+    expect(answer).toMatchObject({ ok: true, current: "1.1.0", changelogUrl: null });
     expect(answer.methodUrl).toMatch(/state-of-the-web\/method/);
   });
 

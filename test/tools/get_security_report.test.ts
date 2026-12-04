@@ -246,12 +246,220 @@ describe("get_security_report: request", () => {
   });
 });
 
+describe("get_security_report: post-quantum readiness (2026-12-04)", () => {
+  const pqReport = () => ({
+    ...report(),
+    emailAuth: {
+      domain: "example.com",
+      spf: { record: "v=spf1 -all", all: "-all" },
+      dmarc: null,
+      error: null,
+      extras: {
+        dkim: { selectors: [{ selector: "default", type: "rsa", bits: 1024, revoked: false, testing: false }], checked: 21, failed: 0, minRsaBits: 1024 },
+        mtaSts: { present: false, id: null, mode: null, mx: [], maxAge: null, policyError: null },
+        tlsRpt: { present: false, rua: [] },
+        mx: ["mx.aruba.it"],
+        mailProvider: "Aruba",
+      },
+    },
+    pq: {
+      frontDoor: { group: "X25519", hybrid: false, status: "classical", protocol: "TLSv1.3", source: "openssl" },
+      splitHello: { result: "fail", classicOk: true, error: "ECONNRESET" },
+      client: { main: { lib: "openssl", version: "3.5.1", pqCapable: true }, probe: { lib: "node", version: "3.5.5", pqCapable: true } },
+    },
+    dns: {
+      caa: { present: false, foundAt: null, issue: [], issuewild: [], iodef: [] },
+      dnssec: { signed: true, algorithms: [{ id: 7, name: "RSASHA1-NSEC3-SHA1", deprecated: true }], validated: null },
+    },
+    acn: {
+      source: "ACN Linee guida TLS v2.0",
+      checks: [{ id: "certificateKey", status: "fail", value: "RSA 2048" }],
+      conformant: false,
+      automation: { validityDays: 365, acmeIssuer: null, automated: false },
+    },
+    whoFixes: [
+      { finding: "pqFrontDoor", fixer: { kind: "cdn", name: "Akamai" } },
+      { finding: "certificateKey", fixer: { kind: "you", name: null } },
+      { finding: "pqCertificate", fixer: { kind: "nobodyYet", name: null } },
+    ],
+    hints: [{ code: "akamai-origin", text: { en: "Akamai PQC to origin is off by default.", it: "Il PQC verso l'origine di Akamai è spento." } }],
+  });
+
+  it("carries the post-quantum reading, DNS, the ACN checklist, who fixes each finding and the hints, in one compact shape", async () => {
+    dashboard(() => Response.json(pqReport()));
+    const answer = (await getSecurityReport({ audit: "req-1" }, ctx(OWNER))) as Loose;
+    expect(answer.postQuantum).toMatchObject({
+      status: "classical",
+      group: "X25519",
+      hybrid: false,
+      protocol: "TLSv1.3",
+      splitHello: { result: "fail", classicOk: true },
+      clients: { main: { lib: "openssl", pqCapable: true } },
+    });
+    expect(answer.postQuantum.meaning).toContain("Harvest now, decrypt later");
+    expect(answer.postQuantum.meaning).toContain("never a finding");
+    expect(answer.dns.dnssec.algorithms[0]).toMatchObject({ id: 7, deprecated: true });
+    expect(answer.acnChecklist).toMatchObject({ conformant: false });
+    expect(answer.whoFixes).toEqual([
+      "pqFrontDoor: your CDN (Akamai)",
+      "certificateKey: you (the site's owner)",
+      "pqCertificate: nobody yet (not available in public hierarchies)",
+    ]);
+    expect(answer.upgradeHints).toEqual([{ code: "akamai-origin", text: "Akamai PQC to origin is off by default." }]);
+    expect(answer.emailAuth.extras).toMatchObject({ mailProvider: "Aruba", dkim: { minRsaBits: 1024 } });
+  });
+
+  it("a client that could not offer a hybrid group is passed on as unknown, never classical", async () => {
+    const body = pqReport();
+    body.pq = {
+      frontDoor: { group: null, hybrid: null, status: "unknown", protocol: "TLSv1.3", source: null },
+      splitHello: { result: "unknown", classicOk: null, error: "client_not_pq_capable" },
+      client: { main: { lib: "openssl", version: "3.0.22", pqCapable: false }, probe: null },
+    } as never;
+    dashboard(() => Response.json(body));
+    const answer = (await getSecurityReport({ audit: "req-1" }, ctx(OWNER))) as Loose;
+    expect(answer.postQuantum).toMatchObject({ status: "unknown", hybrid: null, splitHello: { result: "unknown" } });
+  });
+
+  // Review 2026-12-04: a TLS 1.2-only host has its TLS 1.3 group probes "not_applicable"; the summary says so and
+  // the verdicts are passed on as they are, never turned into "refused".
+  it("a TLS 1.2-only main host is explained as not applicable, not a finding", async () => {
+    const body = {
+      ...pqReport(),
+      pqSurface: {
+        version: 1, generatedAt: "2026-12-04T10:00:00Z", durationMs: 1000, truncated: false,
+        client: { lib: "node", openssl: "3.5.5", canOfferHybrid: true },
+        main: { host: "old.example.com", matrix: { X25519MLKEM768: "not_applicable" }, classicalFallback: { x25519: "not_applicable", p256: "not_applicable" }, preference: null, tls12Only: true, reason: null },
+        hosts: [], mx: { status: "none", reason: "no_mx", hosts: [] }, ct: { source: "cache", total: 0, probed: 0, names: [] }, keyReuse: [], dropped: { own: 0, thirdParty: 0 },
+      },
+    };
+    dashboard(() => Response.json(body));
+    const answer = (await getSecurityReport({ audit: "req-1" }, ctx(OWNER))) as Loose;
+    expect(answer.pqSurface.main.note).toMatch(/not applicable, which is not a finding|not applicable/);
+    expect(answer.pqSurface.main.matrix.X25519MLKEM768).toBe("not_applicable");
+    expect(JSON.stringify(answer.pqSurface.main)).not.toContain("refused");
+  });
+
+  // review 2026-12-04 C3-1: the backend served `pqCertificate` and `ech`, the tool dropped both while the website's skill
+  // text told assistants it returns them.
+  it("returns the post-quantum certificate reading and the audited host's ECH, the apex apart", async () => {
+    const body = {
+      ...pqReport(),
+      pqCertificate: {
+        status: "none",
+        clientOffersPqSignatures: true,
+        leaf: null,
+        chain: [],
+        merkleTreeCertificates: "not_detectable",
+        text: { en: "None of the certificates served to our scanner is post-quantum signed.", it: "Nessuno." },
+        prepare: { en: ["Automate certificate issuance and renewal (ACME)."], it: ["Automatizza."] },
+      },
+      ech: {
+        names: [
+          { name: "www.example.com", lookup: "ok", https: [] },
+          {
+            name: "example.com",
+            lookup: "ok",
+            https: [
+              { priority: 1, target: ".", via: null, alpn: ["h2"], port: null, ech: { present: true, configs: [{ kem: "MLKEM768-X25519", pq: true, publicName: "cloudflare-ech.com" }] } },
+            ],
+          },
+        ],
+        httpsRecord: false,
+        echPresent: false,
+        echPq: null,
+        apex: { name: "example.com", httpsRecord: true, echPresent: true, echPq: true },
+        informational: true,
+        text: { en: "No ECH configuration is published for the audited host.", it: "Nessuna." },
+      },
+    };
+    dashboard(() => Response.json(body));
+    const answer = (await getSecurityReport({ audit: "req-1" }, ctx(OWNER))) as Loose;
+    expect(answer.pqCertificate).toMatchObject({ status: "none", clientOffersPqSignatures: true, merkleTreeCertificates: "not_detectable" });
+    expect(answer.pqCertificate.text).toContain("post-quantum signed");
+    expect(answer.pqCertificate.prepare[0]).toContain("ACME");
+    expect(answer.ech).toMatchObject({ httpsRecord: false, echPresent: false, apex: { name: "example.com", echPresent: true } });
+    expect(answer.ech.names[1].records[0]).toMatchObject({ echPresent: true, echKems: ["MLKEM768-X25519 (post-quantum)"], echPublicName: "cloudflare-ech.com" });
+    expect(answer.ech.text).toContain("audited host");
+  });
+
+  it("summarises the active probes and the readiness level compactly: counts, the hosts that are not hybrid, a capped sample of CT names", async () => {
+    const host = (name: string, role: string, hybrid: boolean | null, extra: object = {}) => ({
+      host: name, role, reachable: hybrid === null ? false : true, protocol: "TLSv1.3", group: hybrid ? "X25519MLKEM768" : hybrid === false ? "X25519" : null, hybrid, reason: hybrid === null ? "timeout" : null, ...extra,
+    });
+    const body = {
+      ...pqReport(),
+      pqReadiness: { level: 2, label: "pq_front_door", reasonCode: "front_door_only", reason: "The front door is hybrid, a subdomain is not.", cappedAt: 3, capReason: "SSH not assessed", lagging: ["shop.example.com"], checks: [], basis: "surface" },
+      pqSurface: {
+        version: 1, generatedAt: "2026-12-04T10:00:00Z", durationMs: 4000, truncated: false,
+        client: { lib: "node", openssl: "3.5.5", canOfferHybrid: true },
+        main: { host: "www.example.com", matrix: { X25519MLKEM768: "accepted" }, classicalFallback: { x25519: "accepted", p256: "accepted" }, preference: { verdict: "prefers_pq", hrr: "ok", group: "X25519MLKEM768" }, reason: null },
+        hosts: [host("shop.example.com", "subdomain", false), host("cdn.vendor.net", "third_party", true), host("old.example.com", "subdomain", null)],
+        mx: { status: "off", reason: "mx_probe_disabled", hosts: [] },
+        ct: { source: "crt.sh", total: 40, probed: 3, names: Array.from({ length: 40 }, (_, i) => `n${i}.example.com`) },
+        keyReuse: [{ spkiSha256: "ab", hosts: ["a.example.com", "b.example.com"] }],
+        dropped: { own: 0, thirdParty: 0 },
+      },
+    };
+    dashboard(() => Response.json(body));
+    const answer = (await getSecurityReport({ audit: "req-1" }, ctx(OWNER))) as Loose;
+    expect(answer.pqReadiness).toMatchObject({ level: 2, cappedAt: 3, capReason: "SSH not assessed", lagging: ["shop.example.com"], basis: "surface" });
+    expect(answer.pqReadiness.meaning).toContain("never part of the Security score");
+    expect(answer.pqSurface.main.preference).toMatchObject({ verdict: "prefers_pq" });
+    expect(answer.pqSurface.hosts).toMatchObject({ total: 3, hybrid: 1, classical: 1, unknown: 1 });
+    expect(answer.pqSurface.hosts.notHybrid).toEqual(["shop.example.com (subdomain): classical X25519", "old.example.com (subdomain): handshake refused (timeout)"]);
+    expect(answer.pqSurface.hosts.thirdParties).toEqual(["cdn.vendor.net (third_party): hybrid X25519MLKEM768"]);
+    expect(answer.pqSurface.ct).toMatchObject({ source: "crt.sh", total: 40, probed: 3 });
+    expect(answer.pqSurface.ct.sample).toHaveLength(10);
+    expect(answer.pqSurface.mx).toMatchObject({ status: "off", reason: "mx_probe_disabled" });
+  });
+
+  // review 2026-12-04 B2-13 / B2-05 / B2-06: `reachable: false` is a server that refused our handshake, not one that is
+  // unreachable; takes_classical is informational; a level 3 / 4 lists what is not assessed.
+  it("labels a refused handshake as refused, calls takes_classical informational and passes notAssessed on", async () => {
+    const body = {
+      ...pqReport(),
+      pqReadiness: { level: 3, label: "pq_surface", reasonCode: "hybrid_across_surface", reason: "ok", cappedAt: null, capReason: null, notAssessed: ["ssh"], lagging: [], checks: [], basis: "surface" },
+      pqSurface: {
+        version: 1, generatedAt: "2026-12-04T10:00:00Z", durationMs: 1000, truncated: false,
+        client: { lib: "node", openssl: "3.5.5", canOfferHybrid: true },
+        main: { host: "www.example.com", matrix: { X25519MLKEM768: "accepted" }, classicalFallback: { x25519: "accepted", p256: "accepted" }, preference: { verdict: "takes_classical", hrr: "not_exercised", group: "X25519" }, reason: null },
+        hosts: [{ host: "x.example.com", role: "subdomain", reachable: false, protocol: null, group: null, hybrid: null, reason: "refused" }],
+        mx: { status: "none", reason: "no_mx", hosts: [] }, ct: { source: "cache", total: 0, probed: 0, names: [] }, keyReuse: [], dropped: { own: 0, thirdParty: 0 },
+      },
+    };
+    dashboard(() => Response.json(body));
+    const answer = (await getSecurityReport({ audit: "req-1" }, ctx(OWNER))) as Loose;
+    expect(answer.pqSurface.hosts.notHybrid).toEqual(["x.example.com (subdomain): handshake refused (refused)"]);
+    expect(JSON.stringify(answer.pqSurface.hosts)).not.toContain("unreachable");
+    expect(answer.pqSurface.main.preferenceNote).toMatch(/not a weakness/);
+    expect(answer.pqReadiness.notAssessed).toEqual(["ssh"]);
+  });
+
+  it("an answer from a backend that predates the fields gives nulls and empty lists, and does not throw", () => {
+    const old = securityReportOf(report() as never) as Loose;
+    expect(old.postQuantum).toBeNull();
+    expect(old.pqReadiness).toBeNull();
+    expect(old.pqSurface).toBeNull();
+    expect(old.whoFixes).toEqual([]);
+    expect(old.upgradeHints).toEqual([]);
+  });
+
+  it("the description names the new sections", () => {
+    const text = MCP_TOOLS.get_security_report.description;
+    for (const word of ["DKIM", "MTA-STS", "TLS-RPT", "post-quantum", "CAA and DNSSEC", "ACN", "who can fix each finding"]) expect(text).toContain(word);
+  });
+});
+
 describe("get_security_report: output shape", () => {
   it("answers the compact shape with every top level key, nulls for what the audit lacks", async () => {
     dashboard(() => Response.json(report()));
     const answer = (await getSecurityReport({ audit: "req-1" }, ctx(OWNER))) as Loose;
     expect(Object.keys(answer).sort()).toEqual(
-      ["audit", "caveat", "certificate", "cookies", "distrustedCa", "emailAuth", "groups", "headers", "mixedContent", "ok", "securityScore", "transport", "vulnerabilities"].sort(),
+      [
+        "acnChecklist", "audit", "caveat", "certificate", "cookies", "distrustedCa", "dns", "ech", "emailAuth", "groups", "headers", "mixedContent",
+        "ok", "pqCertificate", "pqReadiness", "pqSurface", "postQuantum", "securityScore", "transport", "upgradeHints", "vulnerabilities", "whoFixes",
+      ].sort(),
     );
     expect(answer).toMatchObject({
       ok: true,
@@ -262,6 +470,15 @@ describe("get_security_report: output shape", () => {
       mixedContent: null,
       cookies: null,
       emailAuth: null,
+      postQuantum: null,
+      pqReadiness: null,
+      pqSurface: null,
+      pqCertificate: null,
+      ech: null,
+      dns: null,
+      acnChecklist: null,
+      whoFixes: [],
+      upgradeHints: [],
       headers: { present: [], missing: [], values: null },
     });
     expect(answer.groups[1]).toEqual({ id: "headers", points: 8, max: 20, findings: ["csp-missing: No CSP"] });

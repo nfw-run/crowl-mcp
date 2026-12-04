@@ -1347,7 +1347,161 @@ export type SecurityReportResponse = {
     dmarc: { record: string; policy: string | null } | null;
     /** Why the records could not be read (a DNS error); `null` when they were. */
     error?: string | null;
+    /** DKIM keys, MTA-STS, TLS-RPT and the MX hosts (2026-12-04); `null` or absent on audits from before. */
+    extras?: EmailExtras | null;
   } | null;
+  /** The post-quantum reading of the front door (2026-12-04); `null` or absent on audits from before. */
+  pq?: PqReading | null;
+  /** CAA and DNSSEC of the host (2026-12-04); `null` or absent when not gathered. */
+  dns?: DnsReading | null;
+  /** The ACN TLS v2.0 checklist (2026-12-04); `null` when there is no HTTPS certificate or no data. */
+  acn?: AcnReading | null;
+  /** The active post-quantum probes of the hosts (public full audits, 2026-12-04); `null` when none ran. */
+  pqSurface?: PqSurfaceReading | null;
+  /** The post-quantum readiness level 0-4 with its reason, computed when read (2026-12-04). */
+  pqReadiness?: PqReadinessReading | null;
+  /** Post-quantum signature algorithms in the served certificate chain (2026-12-04); `null` or absent without a certificate. */
+  pqCertificate?: PqCertificateReading | null;
+  /** The audited host's HTTPS/SVCB record and Encrypted Client Hello (2026-12-04); `null` or absent when not read. */
+  ech?: EchReading | null;
+  /** Who can fix each finding (2026-12-04). */
+  whoFixes?: { finding: string; fixer: { kind: FixerKind; name: string | null } }[];
+  /** Concrete upgrade steps for the detected server software (2026-12-04). */
+  hints?: { code: string; text: { en: string; it: string } }[];
+};
+
+export interface PqSignatureReading {
+  algorithm: string;
+  oid: string;
+  family: string;
+  in: string;
+  keyAlgorithm?: string;
+}
+
+export interface PqCertificateReading {
+  status: "pq" | "none" | "unknown";
+  clientOffersPqSignatures: boolean | null;
+  leaf: PqSignatureReading | null;
+  chain: { depth: number; subject: string | null; pqSignature: PqSignatureReading }[];
+  merkleTreeCertificates: "not_detectable";
+  text: { en: string; it: string };
+  prepare: { en: string[]; it: string[] };
+}
+
+export interface EchSummaryReading {
+  httpsRecord: boolean | null;
+  echPresent: boolean | null;
+  echPq: boolean | null;
+}
+
+export interface EchReading extends EchSummaryReading {
+  names: {
+    name: string;
+    lookup: "ok" | "failed";
+    https: {
+      priority: number;
+      target: string;
+      via: string | null;
+      alpn: string[];
+      port: number | null;
+      ech: { present: boolean; configs: { kem: string | null; pq: boolean | null; publicName: string | null }[] };
+    }[];
+  }[];
+  apex: ({ name: string } & EchSummaryReading) | null;
+  informational: true;
+  text: { en: string; it: string };
+}
+
+export type PqVerdict = "accepted" | "refused" | "unknown" | string;
+
+export type PqHostReading = {
+  host: string;
+  role: string;
+  reachable: boolean | null;
+  protocol: string | null;
+  group: string | null;
+  hybrid: boolean | null;
+  reason: string | null;
+  priority?: number;
+  starttls?: boolean | null;
+  /** A third party a form of the page posts to (role stays `third_party`). */
+  formTarget?: boolean;
+};
+
+export type PqSurfaceReading = {
+  version: number;
+  truncated: boolean;
+  client: { lib: string; openssl: string | null; canOfferHybrid: boolean };
+  main: {
+    host: string | null;
+    matrix: Record<string, PqVerdict> | null;
+    classicalFallback: { x25519: PqVerdict; p256: PqVerdict } | null;
+    preference: { verdict: string; hrr: string; group: string | null } | null;
+    /** TLS 1.2-only server: the TLS 1.3 group probes are `not_applicable`, not a finding. */
+    tls12Only?: boolean;
+    reason: string | null;
+  };
+  hosts: PqHostReading[];
+  mx: { status: "probed" | "off" | "none" | "unknown"; reason: string | null; hosts: PqHostReading[] };
+  ct: { source: string; total: number; names: string[]; probed: number };
+  keyReuse: { spkiSha256: string; hosts: string[] }[];
+  dropped: { own: number; thirdParty: number };
+};
+
+export type PqReadinessReading = {
+  level: 0 | 1 | 2 | 3 | 4 | null;
+  label: string;
+  reasonCode: string;
+  reason: string;
+  cappedAt: number | null;
+  capReason: string | null;
+  /** What the level's definition asks for and is not measured: `ssh` (3, 4), `jwks_rotation` (4). */
+  notAssessed?: string[];
+  lagging: string[];
+  checks: { id: string; status: string; detail?: string | null }[];
+  basis: "surface" | "basic";
+};
+
+export type FixerKind = "you" | "host" | "cdn" | "platform" | "mailProvider" | "nobodyYet";
+
+export type EmailExtras = {
+  dkim: {
+    selectors: { selector: string; type: string | null; bits: number | null; revoked: boolean; testing: boolean }[];
+    checked: number;
+    failed: number;
+    minRsaBits: number | null;
+  } | null;
+  mtaSts: { present: boolean | null; id: string | null; mode: string | null; mx: string[]; maxAge: number | null; policyError: string | null } | null;
+  tlsRpt: { present: boolean | null; rua: string[] } | null;
+  mx: string[] | null;
+  mailProvider: string | null;
+};
+
+export type TlsClientReading = { lib: "openssl" | "node" | null; version: string | null; pqCapable: boolean | null };
+
+export type PqReading = {
+  frontDoor: {
+    group: string | null;
+    /** `true` a post-quantum group, `false` classical, `null` unknown (no client able to offer a hybrid group asked). */
+    hybrid: boolean | null;
+    status: "pq" | "classical" | "unknown";
+    protocol: string | null;
+    source: "openssl" | "node" | null;
+  };
+  splitHello: { result: "ok" | "fail" | "unknown"; classicOk: boolean | null; error: string | null };
+  client: { main: TlsClientReading | null; probe: TlsClientReading | null };
+};
+
+export type DnsReading = {
+  caa: { present: boolean; foundAt: string | null; issue: string[]; issuewild: string[]; iodef: string[] } | null;
+  dnssec: { signed: boolean | null; algorithms: { id: number; name: string; deprecated: boolean }[]; validated: boolean | null } | null;
+};
+
+export type AcnReading = {
+  source: string;
+  checks: { id: "tlsVersion" | "hybridGroup" | "certificateKey" | "cipherSuite"; status: "pass" | "fail" | "unknown"; value: string | null }[];
+  conformant: boolean | null;
+  automation: { validityDays: number | null; acmeIssuer: string | null; automated: boolean | null };
 };
 
 /** The report of each tool, by id. `llms-txt-generator` has none: it answers 501. */
@@ -1560,4 +1714,62 @@ export type AccountErrorResponse = {
   domain?: string;
   hint?: string;
   retryAfterSeconds?: number;
+  /** `schedule_limit`: how many enabled schedules the account may hold. Codes of the notification routes: `invalid_input`, `opted_out`,
+   * `content_policy`, `unresolvable`, `private_address`, `schedule_limit`, `channel_not_connected` (Telegram only), `schedule_not_found`,
+   * `payload_too_large` (413), `rate_limited` (429, `retryAfterSeconds` and `Retry-After`), `send_failed` (502),
+   * `telegram_unavailable` (503, may carry `retryAfterSeconds`) and `email_unavailable` (503). */
+  limit?: number;
+};
+
+/* ---------- notifications (`/notifications*`) ---------- */
+
+export type NotificationRuleId =
+  | "auditFinished"
+  | "scoreDrop"
+  | "certificateExpiring"
+  | "blacklisted"
+  | "classificationChanged"
+  | "rankChanged";
+
+/** A weekly scheduled audit of a site. */
+export type NotificationSchedule = {
+  id: string;
+  website: string;
+  websiteKey: string;
+  /** 1 = Monday ... 7 = Sunday (ISO). */
+  weekday: number;
+  /** "HH:MM", 24 hours. */
+  time: string;
+  timezone: string;
+  enabled: boolean;
+  nextRunAt: string | null;
+  lastRunAt: string | null;
+  lastRequestId: string | null;
+  lastError: string | null;
+  createdAt: string;
+  /** Enabled but beyond the oldest N enabled schedules the account's priority allows: it will not run. Always false while paused. */
+  overLimit: boolean;
+};
+
+export type NotificationsView = {
+  rules: Record<NotificationRuleId, boolean>;
+  email: { enabled: boolean; address: string };
+  telegram: { connected: boolean; linkedAt: string | null; botUsername: string | null };
+  timezone: string;
+  /** At least one verified or lost domain: certificateExpiring can fire. */
+  ownsDomains: boolean;
+  schedules: NotificationSchedule[];
+  limits: { maxSchedules: number; used: number };
+  eventSource: "audits";
+};
+
+/** The answer of the notification routes: the view, a telegram link, a test result or a schedule. */
+export type NotificationsResponse = {
+  ok: true;
+  notifications?: NotificationsView;
+  telegram?: { deepLink: string; code: string; expiresAt: string };
+  sent?: { channel: "telegram" | "email" };
+  schedule?: NotificationSchedule;
+  created?: boolean;
+  removed?: boolean;
 };
